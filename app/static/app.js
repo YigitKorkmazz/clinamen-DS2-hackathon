@@ -72,6 +72,8 @@
 
   function renderQuestion(t, i, live) {
     const c = t.clar;
+    const ui = { from: "From", to: "To", continue: "Continue", your_answer: "Your answer",
+      choose_hint: "Choose an option, or type your answer below.", data_range: "Available data", ...c.ui };
     const qid = `q-${i}`;
     const note = c.note ? `<p class="clarify-note" role="alert">${icon.alert}<span>${esc(c.note)}</span></p>` : "";
     const buttons = c.options.map((o) => {
@@ -86,21 +88,21 @@
       if (o && o.input === "date_range") {
         const lim = `${c.date_min ? ` min="${esc(c.date_min)}"` : ""}${c.date_max ? ` max="${esc(c.date_max)}"` : ""}`;
         form = `<form class="choice-form" data-q="${i}" data-option="${esc(o.id)}" novalidate>
-          <label>From<input type="date" name="start" required${lim}></label>
-          <label>To<input type="date" name="end" required${lim}></label>
-          <button type="submit" class="choice-submit">Continue</button>
-          ${c.date_min && c.date_max ? `<p class="form-hint">Data is available from ${esc(c.date_min)} to ${esc(c.date_max)}.</p>` : ""}
+          <label>${esc(ui.from)}<input type="date" name="start" required${lim}></label>
+          <label>${esc(ui.to)}<input type="date" name="end" required${lim}></label>
+          <button type="submit" class="choice-submit">${esc(ui.continue)}</button>
+          ${c.date_min && c.date_max ? `<p class="form-hint">${esc(ui.data_range)}: ${esc(c.date_min)} → ${esc(c.date_max)}</p>` : ""}
           <p class="form-error" role="alert"></p></form>`;
       } else if (o) {
         form = `<form class="choice-form" data-q="${i}" data-option="${esc(o.id)}" novalidate>
-          <label class="sr-only" for="other-${i}">Your answer</label>
-          <input id="other-${i}" type="text" name="text" maxlength="500" autocomplete="off" placeholder="Type your answer…" required>
-          <button type="submit" class="choice-submit">Send</button>
+          <label class="sr-only" for="other-${i}">${esc(ui.your_answer)}</label>
+          <input id="other-${i}" type="text" name="text" maxlength="500" autocomplete="off" placeholder="${esc(ui.your_answer)}…" required>
+          <button type="submit" class="choice-submit">${esc(ui.continue)}</button>
           <p class="form-error" role="alert"></p></form>`;
       }
     }
     const status = t.notice ? `<p class="clarify-hint">${esc(t.notice)}</p>`
-      : live ? `<p class="clarify-hint">Choose an option, or type your answer in the box below.</p>` : "";
+      : live ? `<p class="clarify-hint">${esc(ui.choose_hint)}</p>` : "";
     return `${note}<p class="clarify-q" id="${qid}">${esc(c.question)}</p>
       <div class="choices" role="group" aria-labelledby="${qid}">${buttons}</div>${form}${status}`;
   }
@@ -112,7 +114,7 @@
     const open = openQuestionIndex(chat);
     $("welcome").hidden = turns.length > 0;
     $("chatTitle").textContent = chat ? chat.title : "New conversation";
-    $("input").placeholder = open >= 0 ? "Choose an option above, or type your answer…" : "Ask about air quality…";
+    $("input").placeholder = open >= 0 ? (turns[open].clar.ui?.choose_hint || "Choose an option above, or type your answer…") : "Ask about air quality in English…";
     const seen = shown.chat === activeId ? shown.turns : turns.length; // opening a saved chat: no animation
     shown = { chat: activeId, turns: turns.length };
     $("messages").innerHTML = turns.map((t, i) => {
@@ -122,7 +124,7 @@
       if (t.pending) body = `<div class="typing" aria-label="Thinking"><span></span><span></span><span></span></div>`;
       else if (t.error) body = `<p>${esc(t.error)}</p>`;
       else if (t.clar) body = renderQuestion(t, i, i === open && !busy);
-      else body = renderText(t.a);
+      else body = (t.settled ? `<div class="settled" aria-label="Selected parameters">${Object.values(t.settled).map((v) => `<span>${esc(v)}</span>`).join("")}</div>` : "") + renderText(t.a);
       const ev = t.evidence;
       // Data notes are written by the code that fetched the data, not by the model.
       const notes = ev && !t.pending && ev.warnings.length
@@ -355,16 +357,17 @@
     if (!form) return;
     e.preventDefault();
     const i = Number(form.dataset.q), option = form.dataset.option;
+    const ui = active().turns[i].clar.ui || {};
     const error = (msg) => { form.querySelector(".form-error").textContent = msg; };
     if (option === "date_range") {
       const start = form.start.value, end = form.end.value;
-      if (!start || !end) return error("Please choose both dates.");
-      if (end < start) return error("The end date is before the start date.");
-      if ((form.start.min && start < form.start.min) || (form.end.max && end > form.end.max)) return error(`Please choose dates between ${form.start.min} and ${form.end.max}.`);
+      if (!start || !end) return error(ui.missing_dates || "Please choose both dates.");
+      if (end < start) return error(ui.reversed_dates || "The end date is before the start date.");
+      if ((form.start.min && start < form.start.min) || (form.end.max && end > form.end.max)) return error(`${ui.data_range || "Available data"}: ${form.start.min} → ${form.end.max}`);
       return answerQuestion(i, option, { start_date: start, end_date: end }, `${start} to ${end}`);
     }
     const text = form.text.value.trim();
-    if (!text) return error("Please type your answer.");
+    if (!text) return error(ui.missing_answer || "Please type your answer.");
     answerQuestion(i, option, { text }, text);
   });
   $("messages").addEventListener("keydown", (e) => {

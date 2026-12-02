@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from app.answer_check import requested_pollutants
 from app.repository import POLLUTANTS, Sensor, fold
+from app.localization import Language, labels
 
 Slot = Literal["period", "metric", "pollutant", "sensor"]
 Metric = Literal["period_average", "highest_hourly"]
@@ -90,20 +91,6 @@ FOLLOW_UP = re.compile(
 NEW_REQUEST_START = re.compile(
     r"^\s*(?:which|what|where|when|how|is|was|are|were|compare|show|list|give|tell|can|could|do|does|did|summari[sz]e)\b"
 )
-
-
-# Enough common English words to tell whether the parser above can read the request at all.
-ENGLISH_WORDS = {
-    "the", "a", "an", "of", "in", "at", "on", "for", "from", "to", "and", "or", "is", "was", "are", "were", "which",
-    "what", "where", "when", "how", "did", "does", "do", "had", "has", "have", "sensor", "sensors", "average", "highest",
-    "lowest", "worst", "best", "week", "days", "compare", "air", "quality", "show", "me", "please", "same", "that",
-    "this", "last", "latest", "recent", "previous", "before", "between", "with", "data", "it", "mean", "single", "peak",
-}
-
-
-def looks_english(text: str) -> bool:
-    words = re.findall(r"[a-z]+", fold(text))
-    return not words or any(w in ENGLISH_WORDS for w in words)
 
 
 def _number_word(token: str) -> int:
@@ -243,9 +230,14 @@ class Period(BaseModel):
             return scope.week(self.weeks_back) if scope else None
         return (self.start, self.end) if self.start and self.end else None
 
-    def describe(self, scope: DataScope | None) -> str:
+    def describe(self, scope: DataScope | None, language: str = "en") -> str:
         span = self.dates(scope)
         dates = f" ({span[0]} to {span[1]})" if span else ""
+        if language != "en":
+            if self.weeks_back in (0, 1):
+                return labels(language)["latest_week" if self.weeks_back == 0 else "previous_week"] + dates
+            if span:
+                return f"{span[0]} → {span[1]}"
         if self.weeks_back == 0:
             return "the most recent 7 days with data" + dates
         if self.weeks_back == 1:
@@ -316,14 +308,15 @@ class Frame(BaseModel):
     metric: Metric | None = None
     pollutants: list[str] = Field(default_factory=list)
     sensors: list[str] = Field(default_factory=list)
-    free_text: dict[str, str] = Field(default_factory=dict)  # answers the parser could not read; the agent interprets
-    interpret: bool = False  # a request the parser cannot read (not English): the agent works out every detail
+    free_text: dict[str, str] = Field(default_factory=dict)  # unresolved legacy replies; never waive a gate
+    language: Language = "en"
+    clarification_note: str | None = None
     answers: list[str] = Field(default_factory=list)  # how each clarifying question was answered
 
     @classmethod
     def from_text(cls, text: str, scope: DataScope | None, base: "Frame | None" = None) -> "Frame":
-        """A new request, or a follow-up to `base` (the last answered request) whose explicit
-        choices are kept unless the new message changes them."""
+        """Legacy English convenience parser, retained for direct callers and fixtures.
+        The live API uses interpretation.interpret_request for every typed message."""
         t = fold(text)
         if INVENTORY.search(t):
             return cls(question=text, intent="inventory")
@@ -341,11 +334,11 @@ class Frame(BaseModel):
             frame.intent = "single"
         # otherwise a follow-up keeps the earlier intent and a new request stays "single"
         frame.read(text, scope)
-        frame.interpret = not looks_english(text)
         return frame
 
     def left_to_agent(self, slot: str) -> bool:
-        return self.interpret or slot in self.free_text
+        # A language or unresolved free-text answer can never bypass a required field.
+        return False
 
     def read(self, text: str, scope: DataScope | None) -> list[str]:
         """Fill (or change) every detail the text states explicitly; return the slots it set."""
@@ -389,9 +382,8 @@ class Frame(BaseModel):
         """The request as the model sees it: the user's words plus the settled details.
         for_check: the text the answer checks treat as the question, where only dates the
         user chose count as requested dates (a week's dates are computed, not asked for)."""
-        if self.interpret and not self.answers:  # the user's own words only, so the answer keeps their language
-            return self.question
         lines = [self.question]
+        lines.append(f"Response language: {self.language}. Keep all explanations in this language.")
         settled = []
         if self.period:
             settled.append(f"Period: {self.period.describe(None if for_check else scope)}")
@@ -406,8 +398,7 @@ class Frame(BaseModel):
             lines += ["", "Details the user has settled (use exactly these, do not ask about them again):"]
             lines += [f"- {s}" for s in settled]
         for slot, text in self.free_text.items():
-            lines += ["", f'For the {SLOT_NAMES[slot]}, the user wrote: "{text}". Interpret it. If it is still unclear, '
-                      f'ask again with ask_user (slot "{slot}").']
+            lines += ["", f'Unresolved {SLOT_NAMES[slot]} reply: "{text}". Ask again; never choose it yourself.']
         if not for_check and (missing := self.missing()):
             slot = missing[0]
             lines += ["", f"Still missing: {', '.join(SLOT_NAMES[s] for s in missing)}. Do not choose for the user: "
@@ -417,9 +408,9 @@ class Frame(BaseModel):
     def settled_summary(self, scope: DataScope | None) -> dict[str, str]:
         out = {}
         if self.period:
-            out["period"] = self.period.describe(scope)
+            out["period"] = self.period.describe(scope, self.language)
         if self.metric and self.intent == "compare":
-            out["metric"] = METRIC_LABELS[self.metric]
+            out["metric"] = labels(self.language)[self.metric]
         if self.pollutants:
             out["pollutant"] = ", ".join(POLLUTANT_LABELS[p] for p in self.pollutants)
         if self.sensors:
@@ -448,20 +439,23 @@ class Clarification(BaseModel):
     date_min: date | None = None
     date_max: date | None = None
     note: str | None = None  # why the question is asked again (e.g. reversed dates)
+    language: Language = "en"
+    ui: dict[str, str] = Field(default_factory=dict)
 
 
 def catalogue(slot: str, frame: Frame, scope: DataScope | None) -> list[ClarificationOption]:
     """Every option the system can serve for a slot, with stable ids. 'Other' always comes last."""
     opts: list[ClarificationOption] = []
+    text = labels(frame.language)
     if slot == "period":
         latest, before = (scope.week(0), scope.week(1)) if scope else (None, None)
         span = lambda w: f" ({w[0]} to {w[1]})" if w else ""
-        opts.append(ClarificationOption(id="latest_week", label="Most recent 7 days in the data" + span(latest)))
+        opts.append(ClarificationOption(id="latest_week", label=text["latest_week"] + span(latest)))
         if not (scope and scope.first and before and before[1] < scope.first):
-            opts.append(ClarificationOption(id="previous_week", label="The 7 days before that" + span(before)))
-        opts.append(ClarificationOption(id="date_range", label="A specific date range", input="date_range"))
+            opts.append(ClarificationOption(id="previous_week", label=text["previous_week"] + span(before)))
+        opts.append(ClarificationOption(id="date_range", label=text["date_range"], input="date_range"))
     elif slot == "metric":
-        opts += [ClarificationOption(id=k, label=v) for k, v in METRIC_LABELS.items()]
+        opts += [ClarificationOption(id=k, label=text[k]) for k in METRIC_LABELS]
     elif slot == "pollutant":
         measured = scope.measured(frame.sensors or None) if scope else list(POLLUTANTS)
         opts += [ClarificationOption(id=p, label=POLLUTANT_LABELS[p]) for p in measured]
@@ -469,7 +463,7 @@ def catalogue(slot: str, frame: Frame, scope: DataScope | None) -> list[Clarific
         usable = [s for s in scope.sensors if not frame.pollutants or not s.pollutants
                   or all(p in s.pollutants for p in frame.pollutants)]
         opts += [ClarificationOption(id=s.id, label=s.name) for s in usable[:MAX_SENSOR_OPTIONS]]
-    opts.append(ClarificationOption(id=OTHER, label="Other", input="text"))
+    opts.append(ClarificationOption(id=OTHER, label=text["other"], input="text"))
     return opts
 
 
@@ -531,7 +525,7 @@ def build_clarification(
                 if span and not DIGITS.search(label):  # keep the dates Python computed for the week
                     label = f"{label} {span.group(0)}"
                 target.label = label
-    text = (question or "").strip() or DEFAULT_QUESTIONS[slot]
+    text = (question or "").strip() or labels(frame.language)[slot]
     if len(text) > 200:
         problems.append("The question is too long. Ask one short question.")
     if text.count("?") > 1:
@@ -551,6 +545,8 @@ def build_clarification(
         date_min=scope.first if scope and slot == "period" else None,
         date_max=scope.last if scope and slot == "period" else None,
         note=note,
+        language=frame.language,
+        ui=labels(frame.language),
     )
 
 
@@ -618,7 +614,7 @@ def apply_option(pending: Pending, option_id: str, scope: DataScope | None, text
 
 
 def answer_with_text(pending: Pending, text: str, scope: DataScope | None) -> Frame:
-    """Typed text answering the open question: read what the parser can; leave the rest to the agent."""
+    """Legacy direct-call helper: unread fields stay missing; the live API uses the interpreter."""
     frame = pending.frame.model_copy(deep=True)
     slot = pending.clarification.slot
     found = frame.read(text, scope)
@@ -641,7 +637,7 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
     """The frame after an answered request, with the values the tools actually used,
     so a follow-up keeps them."""
     done = frame.model_copy(deep=True)
-    done.free_text, done.interpret = {}, False
+    done.free_text = {}
     for call in tool_args:
         args = call.get("args", {})
         if call.get("tool") not in ("compare_sensors", "summarize_air_quality"):

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     llm_model: str = "llama3.1:8b"
     ollama_base_url: str = "http://localhost:11434/v1"
     llm_max_tokens: int = 4000
+    enable_multilingual: bool = False  # experimental; the supported hackathon demo is English
 
     # Data access. The hackathon guide sends the token as-is ("Authorization: <token>");
     # set AUTH_SCHEME=Bearer only if an endpoint turns out to need it.

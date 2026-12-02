@@ -54,7 +54,7 @@ More example questions:
 - `And the week before that?`
 - `What was the PM2.5 average at the Rakičan sensor?`
 
-The current agent instructions ask it to answer in the user's language, using English if the language is unclear.
+**English is the supported demo language.** The interface asks for English input; detected non-English requests are rejected before analysis. Experimental multilingual mode is disabled by default.
 
 ## Architecture
 
@@ -62,6 +62,10 @@ The current agent instructions ask it to answer in the user's language, using En
 Chat interface — HTML / CSS / JavaScript
     ↓ POST /api/chat
 FastAPI + session history
+    ↓
+Structured request interpretation (model, no analysis tools)
+    ↓
+Shared backend validation → localized clarification buttons if needed
     ↓
 Pydantic AI — one agent
     ├─ find_sensors
@@ -91,7 +95,7 @@ Sources, fetch times, cache status, charts, and warnings are recorded by the cod
 | --- | --- |
 | `find_sensors` | Lists sensors, optionally filtered by location or pollutant. |
 | `summarize_air_quality` | Summarizes one sensor's readings, gaps, and limit checks for a pollutant and period. |
-| `compare_sensors` | Ranks sensors by **period average** for the same pollutant and period, reporting incomplete comparisons. |
+| `compare_sensors` | Ranks sensors by **period average** or **highest hourly reading**, reporting incomplete comparisons. |
 
 Supported pollutant codes: `pm10`, `pm25`, `no2`, `o3`, and `pm1`. A supported code does not mean every sensor measures that pollutant.
 
@@ -100,10 +104,23 @@ Supported pollutant codes: `pm10`, `pm25`, `no2`, `o3`, and `pm1`. A supported c
 - Use `start_date` and `end_date` for explicit dates; the end date is inclusive.
 - `weeks_before_latest=0` selects the most recent seven-day window ending at the latest available reading.
 - `weeks_before_latest=1` selects the preceding seven-day window.
-- If no period parameters are supplied, the tool defaults to the most recent seven-day window. This is calculated from the latest data timestamp, not today's date.
+- Chat requests require an explicit period. When it is missing, the backend asks the user instead of allowing the model to choose a default. The latest-week option is calculated from the latest data timestamp, not today's date.
 - When explicit dates are supplied alongside `weeks_before_latest=0`, the zero is ignored. Combining explicit dates with a nonzero week offset returns an error.
 
-**A dynamic clarification flow with selectable options has not yet been implemented.** The current prompt asks for a short follow-up question when a request is unclear; the backend does not yet provide a structured multiple-choice flow.
+### Request interpretation and clarification
+
+The English demo uses structured model interpretation followed by backend validation:
+
+1. A bounded, tool-free model call extracts structured intent, language, period, pollutant, sensors, ranking measure, and the relationship to the previous request or pending question. Local Ollama uses native JSON-schema output to avoid tool calls printed as text.
+2. Populated parameters must cite text from the current message. The backend validates those quotes, explicit ISO dates, known sensors, supported measures, and period limits. Python calculates relative dates.
+3. Missing required fields produce a localized question with stable option ids and an **Other** text field. Selecting an option settles it directly; typed replies, including Other, go through interpretation again.
+4. Only a complete request reaches the analysis tools. The backend applies settled values to tool arguments in every language. It never relaxes these checks because text is non-English or difficult to interpret.
+
+Independent requests start fresh. Explicit follow-ups can retain earlier choices. If the model cannot establish a continuation, it is instructed to start a new request and ask for missing details. Interpretation errors preserve the pending question so the user can retry. The selected parameters appear above each completed answer.
+
+Natural-language understanding still depends on the selected model; matching a quote and validating a schema cannot prove the semantic interpretation is correct. Requests can be rephrased or corrected through follow-ups. Clarification labels are localized; computed facts and some data-layer diagnostics remain in English.
+
+An opt-in experiment supports English, Slovenian, German, Italian, French and Turkish labels. Set `ENABLE_MULTILINGUAL=true` and restart to enable it. This adds a separate meaning-preserving English normalization call before structured extraction. Translation is checked for changed numeric tokens and ISO dates. Language detection and interpretation quality are model-dependent; the local 8B model has shown inconsistencies, so this mode is not the supported hackathon demo.
 
 ## Sample data
 
@@ -141,6 +158,7 @@ If the file already exists, edit it directly. Restart the app after changing set
 | `LLM_MODEL` | `llama3.1:8b` | A model available through the selected provider. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Local model API URL. |
 | `LLM_MAX_TOKENS` | `4000` | Model response token limit. |
+| `ENABLE_MULTILINGUAL` | `false` | Experimental multilingual normalization and clarification; keep disabled for the supported English demo. |
 | `PAGE_SIZE` | `200` | Requested dataset page size. |
 | `MAX_PAGES` | `25` | Maximum pages per fetch. |
 | `CACHE_TTL_SECONDS` | `900` | Connector response cache lifetime. |
@@ -189,6 +207,10 @@ uv run pytest
 
 Tests use sample data, mock HTTP responses, and scripted models. They do not require a running Ollama service or an API key. Coverage includes normalization, pagination, caching, calculations, period selection, answer checks, and the FastAPI flow.
 
+`tests/test_multilingual.py` exercises the real structured interpreter with scripted model outputs across six languages, including missing fields, Other, new requests, follow-ups, invalid dates, and rejected extraction evidence. These tests check the validation boundary; real-model language quality requires live evaluation too.
+
+The opt-in live language check is `uv run python scripts/live_multilingual_eval.py`. It requires a running sample-data server with `ENABLE_MULTILINGUAL=true`; it returns a nonzero status if a check fails. Keep this separate from the English demo evaluation.
+
 ### End-to-end evaluation with a real model
 
 With the app running in one terminal, run this in another:
@@ -203,7 +225,7 @@ To specify the server URL and report path:
 uv run python scripts/live_eval.py --url http://localhost:8080 --out .cache/live_eval.json
 ```
 
-The script sends nine scenarios to the real model: the latest week, the preceding week, missing data, an unsupported sensor measurement, an empty period, PM1, daily limit exceedances, sensor inventory, and the PM2.5 limit's effective date.
+The script sends analysis and clarification scenarios to the real model, including the latest week, follow-ups, missing data, unsupported measurements, daily limits, and selecting or typing clarification answers.
 
 Expected values are specific to the included **sample data**. Run with `DATA_MODE=sample`, then inspect the PASS/FAIL totals and detailed JSON report.
 
@@ -254,6 +276,9 @@ Keep real tokens and API keys out of the repository and public GitHub issues. `.
 ```text
 app/
   agent.py              Agent instructions, model selection, and tool definitions
+  interpretation.py     Structured multilingual extraction and validated request merging
+  localization.py       Localized clarification labels and input messages
+  clarify.py            Request frames, choices, periods, and reply validation
   main.py               FastAPI endpoints and session management
   tools.py              Python tools called by the agent
   analysis.py           Calculations and code-written facts
@@ -274,7 +299,7 @@ deploy/chart/           DS2 chart for the Marketplace
 
 ## Current scope and limitations
 
-- Sensor comparison ranks by period average. Separate ranking by the highest individual reading and a multiple-choice clarification flow are not yet implemented.
+- Sensor comparison supports period averages and the highest hourly readings. Highest daily averages, medians, and other ranking measures require the user to choose a supported alternative.
 - A comparison uses at most eight sensors; explicit date ranges are limited to approximately two months.
 - Traffic, bike stations, and district geometries are not yet part of the analysis flow.
 - Chats are stored in the browser's `localStorage`. Model context lives in server memory; successful responses retain the last six user turns. Restarting the server clears that context.

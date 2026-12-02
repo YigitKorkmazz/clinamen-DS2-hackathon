@@ -165,7 +165,7 @@ class AirQualityTools:
     def _gate(self, tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
         """Apply the user's settled details to the arguments (in place). If a detail the
         analysis needs is missing, return a refusal for the model instead: nothing is fetched
-        or computed. Details the user answered in free text are left to the model's arguments."""
+        or computed. Free text must be interpreted and validated before it reaches this gate."""
         f = self.frame
         if f is None:
             return None
@@ -173,11 +173,13 @@ class AirQualityTools:
             return {"error": "The user only asked which sensors exist. Use find_sensors and answer; no measurements are needed."}
         if tool == "compare_sensors" and f.intent == "single" and len(f.sensors) == 1:
             return {"error": f"The user asked about one sensor ({f.sensors[0]}). Use summarize_air_quality for it."}
+        if tool == "summarize_air_quality" and f.intent == "compare":
+            return {"error": "The user asked to compare sensors. Use compare_sensors for the settled sensor scope."}
         missing: list[str] = []
 
         if f.period:
             args.update({"start_date": None, "end_date": None, "weeks_before_latest": None, **f.period.tool_args()})
-        elif not f.left_to_agent("period"):
+        else:
             missing.append("period")
 
         asked = normalize_pollutant(str(args.get("pollutant") or ""))
@@ -187,7 +189,7 @@ class AirQualityTools:
                     names = ", ".join(self.limits["pollutants"][p]["name"] for p in f.pollutants)
                     return {"error": f"The user asked about {names}. Call the tool once for each of them."}
                 args["pollutant"] = f.pollutants[0]
-        elif not f.left_to_agent("pollutant"):
+        else:
             missing.append("pollutant")
 
         if tool == "summarize_air_quality":
@@ -200,14 +202,13 @@ class AirQualityTools:
                     if len(f.sensors) > 1:
                         return {"error": f"The user asked about sensors {', '.join(f.sensors)}. Use one of those."}
                     args["sensor_id"] = f.sensors[0]
-            elif f.intent == "single" and not f.left_to_agent("sensor"):
+            elif f.intent == "single":
                 missing.append("sensor")
         else:
-            if len(f.sensors) >= 2 and not args.get("sensor_ids"):
-                args["sensor_ids"] = list(f.sensors)
+            args["sensor_ids"] = list(f.sensors) or None
             if f.metric:
                 args["rank_by"] = f.metric
-            elif f.ranks_sensors and not f.left_to_agent("metric"):
+            elif f.ranks_sensors:
                 missing.append("metric")
 
         if not missing:

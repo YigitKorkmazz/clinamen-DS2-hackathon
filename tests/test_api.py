@@ -37,7 +37,7 @@ def inventing(messages, info):
 
 
 @pytest.fixture
-def client(monkeypatch, tmp_path):
+def client(monkeypatch, tmp_path, scripted_interpretation):
     monkeypatch.setenv("DATA_MODE", "sample")
     monkeypatch.setenv("LLM_PROVIDER", "test")
     monkeypatch.setenv("CACHE_DIR", str(tmp_path))

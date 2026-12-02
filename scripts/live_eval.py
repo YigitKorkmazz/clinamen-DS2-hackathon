@@ -167,9 +167,13 @@ def main():
     ap.add_argument("--url", default="http://localhost:8080")
     ap.add_argument("--out", default=".cache/live_eval.json")
     args = ap.parse_args()
+    with urllib.request.urlopen(args.url.rstrip("/") + "/api/health", timeout=10) as response:
+        multilingual = json.load(response).get("enable_multilingual", False)
 
     sessions, bodies, results, passed, total = {}, {}, [], 0, 0
     for name, question, follow, checks in CASES:
+        if name == "slovenian_compare" and not multilingual:
+            continue  # English is the supported demo; multilingual evaluation is opt-in.
         t0 = time.time()
         try:
             r = ask(args.url, question, sessions.get(follow), bodies.get(follow))
