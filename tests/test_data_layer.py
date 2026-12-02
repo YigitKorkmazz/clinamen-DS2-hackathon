@@ -127,6 +127,7 @@ def test_null_strings_from_small_models_are_ignored(tools):
     out = t.summarize_air_quality("5403", "pm10", start_date="null", end_date="None")
     assert "error" not in out and out["summary"]["period"]["end"].startswith("2026-11-21")
     assert [r["sensor_id"] for r in t.compare_sensors("pm10", sensor_ids="['5401', '5402']")["ranking_by_period_average"]] == ["5401", "5402"]
+    assert t.compare_sensors("pm10", sensor_ids=["all"])["comparison_is_complete"] is not None  # "all" = every sensor
     out = t.compare_sensors("pm10", sensor_ids="5401, 5402", start_date="")
     assert [r["sensor_id"] for r in out["ranking_by_period_average"]] == ["5401", "5402"]
 

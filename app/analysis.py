@@ -180,15 +180,24 @@ def chart_points(
     return [(d.isoformat(), r1(m)) for d, (m, _) in daily_means(series).items()]
 
 
-def rank(summaries: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
-    """Rank sensors by period average. Only call the comparison complete when
-    every sensor has enough readings."""
+RANK_KEYS = {
+    "period_average": ("ranking_by_period_average", lambda s: s["period_average"]),
+    "highest_hourly": ("ranking_by_highest_hourly", lambda s: s["highest_hourly"]["value"]),
+}
+
+
+def rank(summaries: list[tuple[str, dict[str, Any]]], by: str = "period_average") -> dict[str, Any]:
+    """Rank sensors by period average or by their single highest hourly value (the
+    two can order sensors differently: one short spike can top the second list).
+    Only call the comparison complete when every sensor has enough readings."""
+    key_name, value = RANK_KEYS[by]
     with_data = [(sid, s) for sid, s in summaries if s["status"] == "ok"]
-    ordered = sorted(with_data, key=lambda p: p[1]["period_average"], reverse=True)
+    ordered = sorted(with_data, key=lambda p: (-value(p[1]), p[0]))
     weak = [sid for sid, s in with_data if s["completeness_percent"] < COMPARABLE_COMPLETENESS * 100]
     without = [sid for sid, s in summaries if s["status"] != "ok"]
     return {
-        "ranking_by_period_average": [
+        "ranked_by": by,
+        key_name: [
             {
                 "sensor_id": sid,
                 "period_average": s["period_average"],
@@ -202,3 +211,11 @@ def rank(summaries: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
         "comparison_is_complete": not weak and not without,
         "sensors_with_low_completeness": weak,
     }
+
+
+def ranking_rows(result: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ranking rows of a compare_sensors result, whatever it was ranked by."""
+    for key_name, _ in RANK_KEYS.values():
+        if isinstance(result.get(key_name), list):
+            return result[key_name]
+    return []

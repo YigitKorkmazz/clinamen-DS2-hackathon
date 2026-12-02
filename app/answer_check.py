@@ -99,6 +99,22 @@ def _readings(token: str) -> list[float]:
     return [x for x in out if x == x]
 
 
+# Pydantic AI sends "rewrite your answer" feedback as a user prompt part. It is not a new
+# question: the current tool results stay current, and numbers quoted in the feedback
+# (for example an invented one) must not count as grounded.
+RETRY_FEEDBACK = "<pyai:retry_feedback>"
+
+
+def _is_feedback(part: UserPromptPart) -> bool:
+    return isinstance(part.content, str) and RETRY_FEEDBACK in part.content
+
+
+def _is_user_turn(message: ModelMessage) -> bool:
+    return isinstance(message, ModelRequest) and any(
+        isinstance(p, UserPromptPart) and not _is_feedback(p) for p in message.parts
+    )
+
+
 class Grounding:
     def __init__(self, messages: list[ModelMessage], extra_text: str = ""):
         self.numbers: list[float] = []
@@ -107,7 +123,7 @@ class Grounding:
         strings: list[str] = [extra_text]
 
         last_prompt = max(
-            (i for i, m in enumerate(messages) if isinstance(m, ModelRequest) and any(isinstance(p, UserPromptPart) for p in m.parts)),
+            (i for i, m in enumerate(messages) if _is_user_turn(m)),
             default=-1,
         )
         for i, message in enumerate(messages):
@@ -122,8 +138,8 @@ class Grounding:
                     _strings_and_numbers(content, strings, self.numbers)
                     if i > last_prompt:
                         self.current_results.append(content)
-                elif isinstance(part, UserPromptPart) and isinstance(part.content, str):
-                    strings.append(part.content)
+                elif isinstance(part, UserPromptPart) and isinstance(part.content, str) and not _is_feedback(part):
+                    strings.append(part.content)  # the user's words; never the checks' own feedback
         for s in strings:
             _numbers_in_text(s, self.numbers, self.dates)
 
@@ -144,7 +160,7 @@ def _earlier_calls(messages: list[ModelMessage]) -> list[dict[str, Any]]:
     from pydantic_ai.messages import ModelResponse, ToolCallPart
 
     last_prompt = max(
-        (i for i, m in enumerate(messages) if isinstance(m, ModelRequest) and any(isinstance(p, UserPromptPart) for p in m.parts)),
+        (i for i, m in enumerate(messages) if _is_user_turn(m)),
         default=-1,
     )
     return [
@@ -156,6 +172,13 @@ def _earlier_calls(messages: list[ModelMessage]) -> list[dict[str, Any]]:
     ]
 
 
+def _ranking_rows(result: dict[str, Any]) -> list[Any]:
+    for key in ("ranking_by_period_average", "ranking_by_highest_hourly"):
+        if isinstance(result.get(key), list):
+            return result[key]
+    return []
+
+
 def _summaries(results: list[Any]) -> list[tuple[float, set[float], set[float]]]:
     """(period average, daily limit values, day counts of those checks) per summary or ranking row."""
     out = []
@@ -163,7 +186,7 @@ def _summaries(results: list[Any]) -> list[tuple[float, set[float], set[float]]]
         if not isinstance(r, dict):
             continue
         rows = [r["summary"]] if isinstance(r.get("summary"), dict) else []
-        rows += r.get("ranking_by_period_average", [])
+        rows += _ranking_rows(r)
         for row in rows:
             if isinstance(row, dict) and row.get("period_average") is not None:
                 daily = [c for c in row.get("limit_checks", []) if "days_above" in c and "highest_8h_average" not in c]
@@ -180,7 +203,7 @@ def _exceedances_now(results: list[Any]) -> set[int]:
         if not isinstance(r, dict):
             continue
         rows = [r["summary"]] if isinstance(r.get("summary"), dict) else []
-        rows += r.get("ranking_by_period_average", [])
+        rows += _ranking_rows(r)
         for row in rows:
             for c in row.get("limit_checks", []) if isinstance(row, dict) else []:
                 n = c.get("days_above", c.get("hours_above", 0))
@@ -272,7 +295,7 @@ def check_answer(
     for r in g.current_results:
         if not isinstance(r, dict) or r.get("comparison_is_complete") is not False:
             continue
-        rows = {row.get("sensor_id"): row for row in r.get("ranking_by_period_average", [])}
+        rows = {row.get("sensor_id"): row for row in _ranking_rows(r)}
         weak = r.get("sensors_with_low_completeness", []) + r.get("sensors_without_data", [])
         names = [rows[sid].get("sensor_name") for sid in weak if sid in rows and rows[sid].get("sensor_name")]
         names += [str(sid) for sid in weak]
@@ -287,14 +310,16 @@ def check_answer(
 
     # 3b. a listed ranking must keep the computed order
     for r in g.current_results:
-        if not isinstance(r, dict) or not r.get("ranking_by_period_average"):
+        if not isinstance(r, dict) or not _ranking_rows(r):
             continue
-        order = [row.get("sensor_name") or row.get("sensor_id") for row in r["ranking_by_period_average"]]
+        order = [row.get("sensor_name") or row.get("sensor_id") for row in _ranking_rows(r)]
         found = sorted((answer.find(n), n) for n in order if n and answer.find(n) >= 0)
         mentioned = [n for _, n in found]
         if len(mentioned) >= 3 and mentioned != [n for n in order if n in mentioned]:
             problems.append(
-                "The sensors are listed in the wrong order. The ranking by period average is: "
+                "The sensors are listed in the wrong order. The ranking "
+                + ("by the single highest hourly value" if r.get("ranked_by") == "highest_hourly" else "by period average")
+                + " is: "
                 + "; ".join(f"{i}. {n}" for i, n in enumerate(order, 1)) + ". Keep this order."
             )
 
