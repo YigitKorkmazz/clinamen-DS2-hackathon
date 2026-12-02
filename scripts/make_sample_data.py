@@ -30,6 +30,9 @@ START = datetime(2026, 11, 1, tzinfo=UTC)
 DAYS = 21
 EPISODE_DAYS = {9, 10, 11, 12}  # an invented winter inversion episode
 GAP_DAYS = {15, 16}  # sensor 5405 reports nothing on these days
+# A short invented evening plume at sensor 5404: its single highest PM10 hour is the
+# highest of all sensors in the last week, while its weekly average stays the lowest.
+SPIKES = {(5404, datetime(2026, 11, 19, 19, tzinfo=UTC)): 96.0, (5404, datetime(2026, 11, 19, 20, tzinfo=UTC)): 88.0}
 
 
 def traffic_shape(hour: int) -> float:
@@ -74,6 +77,8 @@ def main() -> None:
             }
             if rng.random() < 0.02:  # occasional missing reading
                 record[rng.choice(["pm10", "no2", "o3"])] = None
+            if (sid, t) in SPIKES:  # applied after the random draws so other values stay the same
+                record["pm10"] = SPIKES[(sid, t)]
             measurements.append(record)
 
     OUT.mkdir(exist_ok=True)

@@ -1,7 +1,9 @@
 """Checks the model's final answer against the tool results before it is shown.
 
-The model writes free text, so it can still misread correct numbers. These
-checks are deliberately simple and language-independent where possible:
+The model writes free text, so it can still misread correct numbers. The
+checks that must hold in every language use only numbers, dates, pollutant
+codes and sensor names. The few English word lists only add extra checks when
+the conversation is in English; they never block an answer in another language.
 
 1. Every number in the answer must come from a tool result or the question.
    (Catches "average 0" when there is no data, and invented numbers.)
@@ -26,8 +28,8 @@ POLLUTANT_PATTERNS = {
     "pm10": r"\bpm\s*10\b",
     "pm25": r"\bpm\s*2\s*[.,]?\s*5\b|\bpm\s*₂[.,]₅",
     "pm1": r"\bpm\s*1(?![0-9.,]|\s*[.,]\s*\d)",
-    "no2": r"\bno\s*2\b|\bno₂|nitrogen dioxide|azot dioksit|dusikov dioksid",
-    "o3": r"\bo\s*3\b|\bo₃|\bozone\b|\bozon",
+    "no2": r"\bno\s*2\b|\bno₂|nitrogen dioxide",
+    "o3": r"\bo\s*3\b|\bo₃|\bozone\b",
 }
 # Pollutant names, units and the like contain digits that are not data.
 NOISE = re.compile(
@@ -40,22 +42,17 @@ NUMBER = re.compile(r"(?<![\w])\d+(?:[.,]\d+)*")
 LIST_MARKER = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
 
 # A sensor comparison = a comparing/superlative word + a sensor or place scope.
-COMPARE_WORDS = ("compar", "highest", "lowest", "worst", "best", "rank", "karsilastir", "en yuksek", "en dusuk",
-                 "en kotu", "en iyi", "siral", "primerj", "najvis", "najnizj")
-SCOPE_WORDS = ("sensor", "senzor", "where", "nerede", "kje")
-BACK_REFERENCE = r"(bu|bunun|this|that|which|it|to je|ta |kar)\b"
+COMPARE_WORDS = ("compar", "highest", "lowest", "worst", "best", "rank")
+SCOPE_WORDS = ("sensor", "where")
+BACK_REFERENCE = r"(this|that|which|it)\b"
 # Strong claims of incompleteness (used to catch the opposite mistake).
-CLAIMS_INCOMPLETE = ("not complete", "incomplete", "fewer than 75", "eksik", "tam degil", "nepopoln")
-INCOMPLETE_WORDS = (
-    "incomplete", "not complete", "missing", "gap", "partial", "too few", "fewer",
-    "eksik", "tam degil", "kesinti", "kismi", "yetersiz", "nepopoln", "manjk",
-)
+CLAIMS_INCOMPLETE = ("not complete", "incomplete", "fewer than 75")
+INCOMPLETE_WORDS = ("incomplete", "not complete", "missing", "gap", "partial", "too few", "fewer")
 
 
 def fold(text: str) -> str:
-    """Lowercase, strip accents; Turkish dotless ı -> i so 'karşılaştır' matches 'karsilastir'."""
-    text = text.replace("I", "i").replace("ı", "i").lower()
-    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    """Lowercase and strip accents ('Rakičan' -> 'rakican')."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
 
 
 # ---- collecting what the answer may refer to ------------------------------------------
@@ -192,11 +189,6 @@ def _exceedances_now(results: list[Any]) -> set[int]:
     return counts
 
 
-def _looks_turkish(text: str) -> bool:
-    words = set(re.findall(r"\w+", text.lower()))
-    return bool(re.search(r"[ğışİĞŞ]", text)) or bool(words & {"ve", "bir", "mi", "ne", "hangi", "nerede", "peki", "ile", "arasında"})
-
-
 def requested_pollutants(question: str) -> set[str]:
     q = fold(question)
     return {key for key, pattern in POLLUTANT_PATTERNS.items() if re.search(pattern, q)}
@@ -275,9 +267,23 @@ def check_answer(
             )
 
     # 3. incomplete comparisons must be mentioned
-    incomplete = any(isinstance(r, dict) and r.get("comparison_is_complete") is False for r in g.current_results)
-    if incomplete and not any(word in folded for word in INCOMPLETE_WORDS):
-        problems.append("The comparison is not complete (some sensors have too few readings). Say this in the answer.")
+    #    Language-independent: the answer must name a sensor with too few readings
+    #    (or give its percentage), which any wording of "incomplete" will do.
+    for r in g.current_results:
+        if not isinstance(r, dict) or r.get("comparison_is_complete") is not False:
+            continue
+        rows = {row.get("sensor_id"): row for row in r.get("ranking_by_period_average", [])}
+        weak = r.get("sensors_with_low_completeness", []) + r.get("sensors_without_data", [])
+        names = [rows[sid].get("sensor_name") for sid in weak if sid in rows and rows[sid].get("sensor_name")]
+        names += [str(sid) for sid in weak]
+        percents = [rows[sid]["completeness_percent"] for sid in weak if sid in rows]
+        answer_numbers = {v for m in NUMBER.finditer(text) for v in _readings(m.group(0))}
+        named = any(n and fold(n) in folded for n in names) or any(float(p) in answer_numbers for p in percents)
+        if not named:
+            problems.append(
+                "The comparison is not complete: " + ", ".join(dict.fromkeys(n for n in names if n))
+                + " has too few readings. Say that the comparison is incomplete and name that sensor."
+            )
 
     # 3b. a listed ranking must keep the computed order
     for r in g.current_results:
@@ -326,12 +332,8 @@ def check_answer(
             + ", ".join(str(c) for c in sorted(counts)) + " days/hours). Say how many, and do not call the air quality good."
         )
 
-    # 3f. answer in the language of the question (Turkish is the one we can spot reliably)
-    if _looks_turkish(question) and len(answer) > 40 and not _looks_turkish(answer):
-        problems.append("The question is in Turkish. Write the whole answer in Turkish.")
-
     # 4. the PM2.5 daily limit of 25 is a 2030 limit
-    daily = any(w in folded for w in ("daily", "gunluk", "dnevn", "24"))
+    daily = any(w in folded for w in ("daily", "24"))
     if "pm25" in used_pollutants(tool_calls) and daily and re.search(r"(?<![\d.,])25(?![\d.,]*\d)", text) and "2030" not in answer:
         problems.append(
             "For PM2.5 the 25 µg/m³ daily limit only applies from 2030; no daily PM2.5 limit is in force now."

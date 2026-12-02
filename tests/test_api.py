@@ -14,9 +14,12 @@ def scripted(messages, info):
     returns = [p for m in messages for p in getattr(m, "parts", []) if isinstance(p, ToolReturnPart)]
     if not returns:
         return ModelResponse(parts=[ToolCallPart("compare_sensors", {"pollutant": "pm10"})])
-    ranking = returns[-1].content["ranking_by_period_average"]
+    result = returns[-1].content
+    ranking = result["ranking_by_period_average"]
+    weak = [r["sensor_name"] for r in ranking if r["sensor_id"] in result["sensors_with_low_completeness"]]
     return ModelResponse(parts=[TextPart(
-        f"Highest average: {ranking[0]['sensor_name']} ({ranking[0]['period_average']}); the comparison is incomplete."
+        f"Highest average: {ranking[0]['sensor_name']} ({ranking[0]['period_average']}); "
+        f"the comparison is incomplete because of {', '.join(weak)}."
     )])
 
 

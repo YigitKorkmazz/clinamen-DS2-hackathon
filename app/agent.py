@@ -37,7 +37,7 @@ How to answer:
 - A period average is never compared with a daily limit; only the daily checks in the facts are.
 - If there are no readings, say there is no data. Never call a missing value 0.
 - Mention data gaps or incomplete comparisons. Do not hide them.
-- Answer in the language of the user's question. Start with the direct answer in one or two
+- Answer in the language of the user's question (English if unsure). Start with the direct answer in one or two
   sentences, then explain what it means for health. Keep it short.
 - Do not list URLs, endpoints or fetch times: the app shows the data sources next to your answer.
 """
