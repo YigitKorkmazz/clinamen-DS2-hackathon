@@ -11,6 +11,8 @@
   let activeId = null;
   let selected = null; // index of the turn whose evidence is shown
   let busy = false;
+  let openForm = null; // {turn, option}: the "Other" / date-range field shown under a question
+  let shown = { chat: null, turns: 0 }; // what is already on screen: only newer messages animate in
 
   // ---- storage --------------------------------------------------------------
   function load() {
@@ -55,17 +57,71 @@
     $("historyEmpty").hidden = sorted.length > 0;
   }
 
+  // ---- clarifying questions ----------------------------------------------------------
+  // A question is open until it is answered, replaced by a newer turn, or closed by the server.
+  const isOpen = (t) => t && t.clar && !t.answered && !t.closed;
+  function openQuestionIndex(chat) {
+    if (!chat) return -1;
+    for (let i = chat.turns.length - 1; i >= 0; i--) {
+      const t = chat.turns[i];
+      if (t.clar) return isOpen(t) ? i : -1;
+      if (t.a !== undefined) return -1; // answered later: older questions are stale
+    }
+    return -1;
+  }
+
+  function renderQuestion(t, i, live) {
+    const c = t.clar;
+    const qid = `q-${i}`;
+    const note = c.note ? `<p class="clarify-note" role="alert">${icon.alert}<span>${esc(c.note)}</span></p>` : "";
+    const buttons = c.options.map((o) => {
+      const chosen = t.answered === o.id;
+      const expanded = o.input !== "none" ? ` aria-expanded="${!!(openForm && openForm.turn === i && openForm.option === o.id)}"` : "";
+      return `<button type="button" class="choice${chosen ? " chosen" : ""}" data-q="${i}" data-option="${esc(o.id)}"
+        aria-pressed="${chosen}"${expanded}${live ? "" : " disabled"}>${esc(o.label)}</button>`;
+    }).join("");
+    let form = "";
+    if (live && openForm && openForm.turn === i) {
+      const o = c.options.find((x) => x.id === openForm.option);
+      if (o && o.input === "date_range") {
+        const lim = `${c.date_min ? ` min="${esc(c.date_min)}"` : ""}${c.date_max ? ` max="${esc(c.date_max)}"` : ""}`;
+        form = `<form class="choice-form" data-q="${i}" data-option="${esc(o.id)}" novalidate>
+          <label>From<input type="date" name="start" required${lim}></label>
+          <label>To<input type="date" name="end" required${lim}></label>
+          <button type="submit" class="choice-submit">Continue</button>
+          ${c.date_min && c.date_max ? `<p class="form-hint">Data is available from ${esc(c.date_min)} to ${esc(c.date_max)}.</p>` : ""}
+          <p class="form-error" role="alert"></p></form>`;
+      } else if (o) {
+        form = `<form class="choice-form" data-q="${i}" data-option="${esc(o.id)}" novalidate>
+          <label class="sr-only" for="other-${i}">Your answer</label>
+          <input id="other-${i}" type="text" name="text" maxlength="500" autocomplete="off" placeholder="Type your answer…" required>
+          <button type="submit" class="choice-submit">Send</button>
+          <p class="form-error" role="alert"></p></form>`;
+      }
+    }
+    const status = t.notice ? `<p class="clarify-hint">${esc(t.notice)}</p>`
+      : live ? `<p class="clarify-hint">Choose an option, or type your answer in the box below.</p>` : "";
+    return `${note}<p class="clarify-q" id="${qid}">${esc(c.question)}</p>
+      <div class="choices" role="group" aria-labelledby="${qid}">${buttons}</div>${form}${status}`;
+  }
+
   // ---- conversation -------------------------------------------------------------
   function renderChat() {
     const chat = active();
     const turns = chat ? chat.turns : [];
+    const open = openQuestionIndex(chat);
     $("welcome").hidden = turns.length > 0;
     $("chatTitle").textContent = chat ? chat.title : "New conversation";
+    $("input").placeholder = open >= 0 ? "Choose an option above, or type your answer…" : "Ask about air quality…";
+    const seen = shown.chat === activeId ? shown.turns : turns.length; // opening a saved chat: no animation
+    shown = { chat: activeId, turns: turns.length };
     $("messages").innerHTML = turns.map((t, i) => {
-      const user = `<li class="msg user">${esc(t.q)}</li>`;
+      const fresh = i >= seen ? " new" : "";
+      const user = `<li class="msg user${fresh}">${esc(t.q)}</li>`;
       let body;
       if (t.pending) body = `<div class="typing" aria-label="Thinking"><span></span><span></span><span></span></div>`;
       else if (t.error) body = `<p>${esc(t.error)}</p>`;
+      else if (t.clar) body = renderQuestion(t, i, i === open && !busy);
       else body = renderText(t.a);
       const ev = t.evidence;
       // Data notes are written by the code that fetched the data, not by the model.
@@ -76,7 +132,8 @@
           <button class="chip" type="button" data-turn="${i}" aria-pressed="${i === selected}">${icon.layers}Sources · ${ev.sources.length}</button>
           ${t.fallback ? `<span class="chip warn-chip">Computed facts shown</span>` : ""}
         </div>` : "";
-      return user + `<li class="msg agent${t.error ? " error" : ""}"><div class="avatar" aria-hidden="true">${icon.swerve}</div><div class="answer">${body}${notes}${tools}</div></li>`;
+      const agentFresh = fresh || (t.arrived ? " new" : "");
+      return user + `<li class="msg agent${agentFresh}${t.error ? " error" : ""}${t.clar ? " clarify" : ""}"><div class="avatar" aria-hidden="true">${icon.swerve}</div><div class="answer">${body}${notes}${tools}</div></li>`;
     }).join("");
     const scroller = $("scroller");
     scroller.scrollTop = turns.length ? scroller.scrollHeight : 0;
@@ -131,10 +188,18 @@
   function renderEvidence() {
     const chat = active();
     const turn = chat && selected !== null ? chat.turns[selected] : null;
+    if (turn && turn.clar) { // a question is not a result: show no older charts or sources as its evidence
+      $("evidence").innerHTML = `<div class="evidence-empty"><div class="arch" aria-hidden="true"></div><p>No analysis has run yet.</p>
+        <p class="fine">Answer the question in the chat; the data behind the answer will appear here.</p></div>`;
+      return;
+    }
     const ev = turn && turn.evidence;
     if (!ev) { $("evidence").innerHTML = EMPTY_EVIDENCE; return; }
     const ORIGIN = { api: "Connector API", cache: "Cached API call", sample: "Sample data" };
     const parts = [];
+    const CHOICE = { period: "Period", metric: "Ranked by", pollutant: "Pollutant", sensor: "Sensor" };
+    if (turn.settled && Object.keys(turn.settled).length) parts.push(`<div class="ev-block"><h3>Your choices</h3><table class="ev-table">${
+      Object.entries(turn.settled).map(([k, v]) => `<tr><th scope="row">${esc(CHOICE[k] || k)}</th><td>${esc(v)}</td></tr>`).join("")}</table></div>`);
     if (ev.warnings.length) parts.push(`<div class="ev-block">${ev.warnings.map((w) => `<div class="note">${icon.alert}<span>${esc(w)}</span></div>`).join("")}</div>`);
     ev.charts.forEach((c) => parts.push(`<div class="ev-block"><h3>${esc(c.title)} <small>${esc(c.unit)}</small></h3><div class="chart-card">${chartSVG(c)}</div></div>`));
     if (ev.key_facts && ev.key_facts.length) parts.push(`<div class="ev-block"><h3>Computed facts</h3><ul class="facts">${ev.key_facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
@@ -172,31 +237,56 @@
     render();
   }
 
-  async function send(text) {
+  // One request at a time: `busy` blocks the composer and every option button until the server answers.
+  async function post(payload, shown, from) {
     if (busy) return;
-    busy = true; $("send").disabled = true;
+    busy = true; $("send").disabled = true; openForm = null;
     let chat = active();
     if (!chat) {
-      chat = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()), sessionId: null, title: text.length > 60 ? text.slice(0, 57) + "…" : text, updatedAt: Date.now(), turns: [] };
+      chat = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()), sessionId: null, title: shown.length > 60 ? shown.slice(0, 57) + "…" : shown, updatedAt: Date.now(), turns: [] };
       chats.push(chat); activeId = chat.id;
     }
-    const turn = { q: text, pending: true };
+    const source = from !== undefined ? chat.turns[from] : null;
+    const turn = { q: shown, pending: true };
     chat.turns.push(turn); chat.updatedAt = Date.now();
     render();
+    let stale = false;
     try {
-      const res = await fetch("api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, session_id: chat.sessionId }) });
+      const res = await fetch("api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, session_id: chat.sessionId }) });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.detail || `The server answered ${res.status}.`);
+      if (res.status === 409) { stale = true; throw new Error(body.detail || "This question is no longer open."); }
+      if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : `The server answered ${res.status}.`);
       chat.sessionId = body.session_id;
-      turn.a = body.answer; turn.evidence = body.evidence; turn.fallback = !!(body.meta && body.meta.fallback);
+      chat.turns.forEach((t) => { if (t !== turn && isOpen(t)) t.closed = true; }); // the server keeps one open question
+      if (body.type === "clarification") turn.clar = body.clarification;
+      else { turn.a = body.answer; turn.evidence = body.evidence; turn.settled = body.settled || null; turn.fallback = !!(body.meta && body.meta.fallback); }
       selected = chat.turns.length - 1;
     } catch (err) {
-      turn.error = `Something went wrong: ${err.message} You can ask again.`;
+      if (stale && source) { // an old option: nothing was run, so do not leave a turn for it
+        chat.turns.splice(chat.turns.indexOf(turn), 1);
+        source.closed = true; source.notice = err.message;
+      } else {
+        if (source) delete source.answered; // the server keeps the question open after a failed run
+        turn.error = `Something went wrong: ${err.message} You can try again.`;
+      }
     } finally {
       delete turn.pending; chat.updatedAt = Date.now();
-      save(); render();
       busy = false; $("send").disabled = false;
+      turn.arrived = true; render(); delete turn.arrived; // animate the reply once, not on later redraws
+      save();
     }
+  }
+
+  const send = (text) => post({ message: text }, text);
+
+  function answerQuestion(i, optionId, extra = {}, shown) {
+    const chat = active();
+    const t = chat && chat.turns[i];
+    if (busy || !isOpen(t) || i !== openQuestionIndex(chat)) return;
+    const option = t.clar.options.find((o) => o.id === optionId);
+    if (!option) return;
+    t.answered = optionId; // marks the question answered at once: a second click does nothing
+    post({ reply: { clarification_id: t.clar.id, option_id: optionId, ...extra } }, shown || option.label, i);
   }
 
   // ---- drawers (narrow screens) ---------------------------------------------------------
@@ -242,11 +332,55 @@
     if (item) openChat(item.dataset.id);
   });
   $("messages").addEventListener("click", (e) => {
+    const choice = e.target.closest(".choice");
+    if (choice) {
+      if (choice.disabled || busy) return;
+      const i = Number(choice.dataset.q);
+      const option = active().turns[i].clar.options.find((o) => o.id === choice.dataset.option);
+      if (option.input === "none") return answerQuestion(i, option.id);
+      openForm = openForm && openForm.turn === i && openForm.option === option.id ? null : { turn: i, option: option.id };
+      renderChat();
+      const field = document.querySelector(`.choice-form[data-q="${i}"] input`);
+      if (field) field.focus();
+      return;
+    }
     const chip = e.target.closest("[data-turn]");
     if (!chip) return;
     selected = Number(chip.dataset.turn);
     renderChat(); renderEvidence();
     showEvidence(true);
+  });
+  $("messages").addEventListener("submit", (e) => {
+    const form = e.target.closest(".choice-form");
+    if (!form) return;
+    e.preventDefault();
+    const i = Number(form.dataset.q), option = form.dataset.option;
+    const error = (msg) => { form.querySelector(".form-error").textContent = msg; };
+    if (option === "date_range") {
+      const start = form.start.value, end = form.end.value;
+      if (!start || !end) return error("Please choose both dates.");
+      if (end < start) return error("The end date is before the start date.");
+      if ((form.start.min && start < form.start.min) || (form.end.max && end > form.end.max)) return error(`Please choose dates between ${form.start.min} and ${form.end.max}.`);
+      return answerQuestion(i, option, { start_date: start, end_date: end }, `${start} to ${end}`);
+    }
+    const text = form.text.value.trim();
+    if (!text) return error("Please type your answer.");
+    answerQuestion(i, option, { text }, text);
+  });
+  $("messages").addEventListener("keydown", (e) => {
+    const choice = e.target.closest(".choice");
+    if (choice && ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(e.key)) { // move between options
+      const all = [...choice.parentElement.querySelectorAll(".choice:not([disabled])")];
+      const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+      all[(all.indexOf(choice) + step + all.length) % all.length].focus();
+      e.preventDefault();
+    } else if (e.key === "Escape" && e.target.closest(".choice-form")) {
+      const i = openForm && openForm.turn, opt = openForm && openForm.option;
+      openForm = null; renderChat();
+      const back = document.querySelector(`.choice[data-q="${i}"][data-option="${opt}"]`);
+      if (back) back.focus();
+      e.stopPropagation();
+    }
   });
   $("openSidebar").addEventListener("click", () => showSidebar(true));
   $("closeSidebar").addEventListener("click", () => showSidebar(false));

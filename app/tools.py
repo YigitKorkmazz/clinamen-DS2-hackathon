@@ -5,6 +5,11 @@ provenance/charts/warnings/facts in Evidence, and returns a compact dict for
 the model. Every result carries "facts": sentences written by code that state
 what the numbers mean, so the model only has to rephrase, not interpret.
 Errors come back as {"error": ...} so a small model can recover.
+
+With a request frame (see clarify.py) the analysis tools also act as the gate
+for clarifying questions: they use the details the user settled, and refuse to
+run while a needed detail is missing, so a measurement analysis never starts
+on a guess.
 """
 
 import re
@@ -15,6 +20,7 @@ from app import analysis
 from app.config import Settings
 from app.connector import DataSourceError
 from app.datasets import DatasetNotConfigured
+from app.clarify import SLOT_NAMES, DataScope, Frame
 from app.provenance import ChartSeries, ChartSpec, Evidence
 from app.repository import AirQualityRepository, Sensor, fold, normalize_pollutant
 
@@ -22,6 +28,12 @@ HOURLY_CHART_MAX_DAYS = 2
 MAX_COMPARED_SENSORS = 8
 MAX_WEEKS_BACK = 52
 NULL_STRINGS = {"", "null", "none", "undefined", "nan", "n/a"}
+HOURLY_PEAK_CHART_MAX_DAYS = 14
+RANK_BY_ALIASES = {
+    "period_average": "period_average", "average": "period_average", "mean": "period_average", "avg": "period_average",
+    "highest_hourly": "highest_hourly", "highest": "highest_hourly", "peak": "highest_hourly", "max": "highest_hourly",
+    "maximum": "highest_hourly", "highest_single": "highest_hourly", "single": "highest_hourly",
+}
 
 
 class ToolError(Exception):
@@ -42,7 +54,8 @@ def clean_ids(value) -> list[str] | None:
     if isinstance(value, str):  # "5401, 5402", "['5401', '5402']", '["5401"]' ...
         value = re.findall(r"[^\s\[\]'\",;]+", value)
     ids = [str(v).strip().strip("[]'\" ") for v in value if clean(v) is not None]
-    return [i for i in ids if i] or None
+    ids = [i for i in ids if i and i.lower() not in ("all", "*", "every", "any")]  # "all" = omit the list
+    return ids or None
 
 
 def clean_int(value) -> int | None:
@@ -55,14 +68,36 @@ def clean_int(value) -> int | None:
         raise ToolError(f"weeks_before_latest must be a whole number like 0 or 1, got '{value}'.") from None
 
 
+def clean_rank_by(value) -> str | None:
+    value = clean(value)
+    if value is None:
+        return None
+    key = RANK_BY_ALIASES.get(fold(str(value)).strip().replace(" ", "_"))
+    if key is None:
+        raise ToolError(f"rank_by must be 'period_average' or 'highest_hourly', got '{value}'.")
+    return key
+
+
 class AirQualityTools:
-    def __init__(self, repo: AirQualityRepository, settings: Settings, evidence: Evidence, question: str = ""):
+    def __init__(
+        self,
+        repo: AirQualityRepository,
+        settings: Settings,
+        evidence: Evidence,
+        question: str = "",
+        frame: Frame | None = None,
+        scope: DataScope | None = None,
+    ):
         self.repo = repo
         self.settings = settings
         self.evidence = evidence
         self.limits = analysis.load_limits(settings.knowledge_dir)
-        # Dates written in the user's question; the tools refuse to silently use another period.
-        dates = sorted(set(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", question)))
+        self.frame = frame
+        self.scope = scope
+        self.refused: set[str] = set()  # details an analysis tool found missing in this run
+        self.analysis_ran = False
+        # Without a frame: dates written in the question; the tools refuse to silently use another period.
+        dates = sorted(set(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", question))) if frame is None else []
         self.question_dates = (dates[0], dates[-1]) if dates else None
 
     # ---- tools --------------------------------------------------------------
@@ -86,6 +121,8 @@ class AirQualityTools:
             "end_date": clean(end_date),
             "weeks_before_latest": clean(weeks_before_latest),
         }
+        if refusal := self._normalize(args) or self._gate("summarize_air_quality", args):
+            return refusal
         return self._run("summarize_air_quality", args, self._summarize, *args.values())
 
     def compare_sensors(
@@ -95,15 +132,93 @@ class AirQualityTools:
         start_date: str | None = None,
         end_date: str | None = None,
         weeks_before_latest: int | None = None,
+        rank_by: str | None = None,
     ) -> dict[str, Any]:
+        try:
+            rank_key = clean_rank_by(rank_by)
+        except ToolError as exc:
+            return {"error": str(exc)}
         args = {
             "pollutant": pollutant,
             "sensor_ids": clean_ids(sensor_ids),
             "start_date": clean(start_date),
             "end_date": clean(end_date),
             "weeks_before_latest": clean(weeks_before_latest),
+            "rank_by": rank_key,
         }
+        if refusal := self._normalize(args) or self._gate("compare_sensors", args):
+            return refusal
+        args["rank_by"] = args["rank_by"] or "period_average"
         return self._run("compare_sensors", args, self._compare, *args.values())
+
+    @staticmethod
+    def _normalize(args: dict[str, Any]) -> dict[str, Any] | None:
+        """Small models send numbers as strings; record what is actually used."""
+        try:
+            args["weeks_before_latest"] = clean_int(args.get("weeks_before_latest"))
+        except ToolError as exc:
+            return {"error": str(exc)}
+        return None
+
+    # ---- the clarification gate ------------------------------------------------
+
+    def _gate(self, tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+        """Apply the user's settled details to the arguments (in place). If a detail the
+        analysis needs is missing, return a refusal for the model instead: nothing is fetched
+        or computed. Details the user answered in free text are left to the model's arguments."""
+        f = self.frame
+        if f is None:
+            return None
+        if f.intent == "inventory":
+            return {"error": "The user only asked which sensors exist. Use find_sensors and answer; no measurements are needed."}
+        if tool == "compare_sensors" and f.intent == "single" and len(f.sensors) == 1:
+            return {"error": f"The user asked about one sensor ({f.sensors[0]}). Use summarize_air_quality for it."}
+        missing: list[str] = []
+
+        if f.period:
+            args.update({"start_date": None, "end_date": None, "weeks_before_latest": None, **f.period.tool_args()})
+        elif not f.left_to_agent("period"):
+            missing.append("period")
+
+        asked = normalize_pollutant(str(args.get("pollutant") or ""))
+        if f.pollutants:
+            if asked not in f.pollutants:
+                if len(f.pollutants) > 1:
+                    names = ", ".join(self.limits["pollutants"][p]["name"] for p in f.pollutants)
+                    return {"error": f"The user asked about {names}. Call the tool once for each of them."}
+                args["pollutant"] = f.pollutants[0]
+        elif not f.left_to_agent("pollutant"):
+            missing.append("pollutant")
+
+        if tool == "summarize_air_quality":
+            if f.sensors:
+                try:
+                    chosen = self._sensor(args["sensor_id"]).id
+                except ToolError:
+                    chosen = None
+                if chosen not in f.sensors:
+                    if len(f.sensors) > 1:
+                        return {"error": f"The user asked about sensors {', '.join(f.sensors)}. Use one of those."}
+                    args["sensor_id"] = f.sensors[0]
+            elif f.intent == "single" and not f.left_to_agent("sensor"):
+                missing.append("sensor")
+        else:
+            if len(f.sensors) >= 2 and not args.get("sensor_ids"):
+                args["sensor_ids"] = list(f.sensors)
+            if f.metric:
+                args["rank_by"] = f.metric
+            elif f.ranks_sensors and not f.left_to_agent("metric"):
+                missing.append("metric")
+
+        if not missing:
+            return None
+        self.refused.update(missing)
+        return {
+            "error": "Not run: the user has not said which " + " or ".join(SLOT_NAMES[m] for m in missing)
+            + " they mean, and you must not choose for them.",
+            "missing_information": missing,
+            "next_step": f'Call ask_user with slot "{missing[0]}".',
+        }
 
     # ---- implementations ----------------------------------------------------
 
@@ -150,7 +265,7 @@ class AirQualityTools:
         self._facts(facts)
         return {"sensor": sensor.public(), "summary": summary, "facts": facts, "pollutant_info": self._info(key)}
 
-    def _compare(self, pollutant, sensor_ids, start_date, end_date, weeks_back) -> dict[str, Any]:
+    def _compare(self, pollutant, sensor_ids, start_date, end_date, weeks_back, rank_by="period_average") -> dict[str, Any]:
         key = self._pollutant(pollutant)
         if sensor_ids:
             sensors = [self._sensor(sid) for sid in sensor_ids[:MAX_COMPARED_SENSORS]]
@@ -176,12 +291,13 @@ class AirQualityTools:
             self.evidence.add_sensor(s.public())
         period = summaries[0][1]["period"]
         self.evidence.add_period(period["start"], period["end"])
-        ranking = analysis.rank(summaries)
+        ranking = analysis.rank(summaries, rank_by)
         names = {s.id: s.name for s in sensors}
-        for row in ranking["ranking_by_period_average"]:
+        rows = analysis.ranking_rows(ranking)
+        for row in rows:
             row["sensor_name"] = names[row["sensor_id"]]
         facts = self._ranking_facts(key, period, ranking, names, summaries)
-        if not ranking["ranking_by_period_average"]:
+        if not rows:
             facts.append(self._coverage_fact())
         if not ranking["comparison_is_complete"]:
             weak = ranking["sensors_with_low_completeness"] + ranking["sensors_without_data"]
@@ -190,7 +306,9 @@ class AirQualityTools:
                 + ", ".join(names[sid] for sid in weak) + ")."
             )
         if chart_input:
-            self._chart(key, start, end, chart_input)
+            # a ranking by single hourly values is only visible on an hourly chart
+            hourly = rank_by == "highest_hourly" and end - start <= timedelta(days=HOURLY_PEAK_CHART_MAX_DAYS)
+            self._chart(key, start, end, chart_input, force_hourly=hourly)
         self._facts(facts)
         return {
             "period": period,
@@ -204,17 +322,30 @@ class AirQualityTools:
         unit = self.limits["pollutants"][key]["unit"]
         name = self.limits["pollutants"][key]["name"]
         span = f"{period['start']} to {period['end']} ({period['days']} days)"
-        rows = ranking["ranking_by_period_average"]
+        rows = analysis.ranking_rows(ranking)
         if not rows:
             return [f"No sensor has {name} readings from {span}, so no comparison is possible."]
-        facts = [
-            f"Ranking by period average, {name}, {span}: "
-            + "; ".join(
-                f"{i}. {r['sensor_name']} {r['period_average']} {unit} ({r['completeness_percent']}% of hours)"
-                for i, r in enumerate(rows, 1)
-            )
-            + "."
-        ]
+        if ranking["ranked_by"] == "highest_hourly":
+            facts = [
+                f"Ranking by the single highest hourly value, {name}, {span}: "
+                + "; ".join(
+                    f"{i}. {r['sensor_name']} {r['highest_hourly']['value']} {unit} at {r['highest_hourly']['time']} "
+                    f"({r['completeness_percent']}% of hours)"
+                    for i, r in enumerate(rows, 1)
+                )
+                + ".",
+                "These are single hourly readings, not averages: one short spike can put a sensor first. "
+                "This ranking says nothing about the average level.",
+            ]
+        else:
+            facts = [
+                f"Ranking by period average, {name}, {span}: "
+                + "; ".join(
+                    f"{i}. {r['sensor_name']} {r['period_average']} {unit} ({r['completeness_percent']}% of hours)"
+                    for i, r in enumerate(rows, 1)
+                )
+                + "."
+            ]
         if ranking["comparison_is_complete"]:
             facts.append("The comparison is complete: every sensor has readings for at least 75% of the hours.")
         else:
@@ -234,7 +365,10 @@ class AirQualityTools:
     def _run(self, name, args, fn, *fn_args) -> dict[str, Any]:
         self.evidence.tool_calls.append({"tool": name, "args": {k: v for k, v in args.items() if v is not None}})
         try:
-            return fn(*fn_args)
+            result = fn(*fn_args)
+            if name != "find_sensors":
+                self.analysis_ran = True
+            return result
         except ToolError as exc:
             return {"error": str(exc)}
         except (DataSourceError, DatasetNotConfigured) as exc:
@@ -345,9 +479,9 @@ class AirQualityTools:
         if pct < analysis.COMPARABLE_COMPLETENESS * 100:
             self.evidence.warn(f"{sensor.name} has readings for only {pct}% of the hours in the period.")
 
-    def _chart(self, key: str, start: datetime, end: datetime, data: list[tuple[Sensor, list]]) -> None:
+    def _chart(self, key: str, start: datetime, end: datetime, data: list[tuple[Sensor, list]], force_hourly: bool = False) -> None:
         info = self.limits["pollutants"][key]
-        granularity = "hour" if end - start <= timedelta(days=HOURLY_CHART_MAX_DAYS) else "day"
+        granularity = "hour" if force_hourly or end - start <= timedelta(days=HOURLY_CHART_MAX_DAYS) else "day"
         # Prefer the limit in force now; fall back to the 2030 one (its label says so).
         matching = [c for c in info.get("checks", []) if c["averaging"] == granularity]
         check = next((c for c in matching if c["in_force"] == "now"), matching[0] if matching else None)

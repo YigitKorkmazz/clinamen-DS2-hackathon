@@ -140,3 +140,19 @@ def test_complete_comparison_must_not_be_called_incomplete():
     calls = [{"tool": "compare_sensors", "args": {"pollutant": "pm10"}}]
     assert any("IS complete" in p for p in check_answer("A 47.9, but the comparison is not complete.", q, history(q, result), calls))
 
+
+
+def test_rewrite_feedback_is_not_a_new_question():
+    """Pydantic AI sends 'rewrite' feedback as a user prompt part: the current results stay current,
+    and a number the feedback quotes (an invented one) does not become grounded."""
+    q = "Compare PM10"
+    result = {"comparison_is_complete": False, "sensors_with_low_completeness": ["5"], "sensors_without_data": [],
+              "ranking_by_period_average": [{"sensor_id": "1", "sensor_name": "Sensor 1", "period_average": 27.4},
+                                            {"sensor_id": "5", "sensor_name": "Bakovci", "period_average": 16.4,
+                                             "completeness_percent": 71}]}
+    feedback = ModelRequest(parts=[UserPromptPart("<pyai:retry_feedback>\nThese numbers do not appear: 999\n</pyai:retry_feedback>")])
+    msgs = history(q, result) + [ModelResponse(parts=[TextPart("999")]), feedback]
+    calls = [{"tool": "compare_sensors", "args": {"pollutant": "pm10"}}]
+    problems = check_answer("Sensor 1 is highest with 999.", q, msgs, calls)
+    assert any("999" in p for p in problems)
+    assert any("not complete" in p for p in problems)

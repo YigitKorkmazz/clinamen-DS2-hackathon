@@ -6,20 +6,35 @@
 import logging
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.usage import UsageLimits
 
 from app.agent import AgentDeps, agent, build_model
+from app.clarify import (
+    Clarification,
+    DataScope,
+    Frame,
+    Pending,
+    ReplyProblem,
+    answer_with_text,
+    apply_option,
+    backend_question,
+    is_follow_up,
+    period_problem,
+    resolved_values,
+    text_answers_pending,
+)
 from app.config import get_settings
-from app.connector import ConnectorClient
-from app.datasets import configured_keys
+from app.connector import ConnectorClient, DataSourceError
+from app.datasets import DatasetNotConfigured, configured_keys
 from app.provenance import Evidence
 from app.repository import AirQualityRepository
 from app.sample_transport import SampleTransport
@@ -29,11 +44,38 @@ log = logging.getLogger("ds2agent")
 STATIC = Path(__file__).parent / "static"
 MAX_SESSIONS = 200
 KEEP_TURNS = 6
+STALE_REPLY = "This question is no longer open (it was already answered or replaced), so nothing was run."
+
+
+@dataclass
+class Session:
+    """Server-side state of one conversation."""
+
+    messages: list[ModelMessage] = field(default_factory=list)  # model context of answered requests only
+    pending: Pending | None = None  # the open clarifying question and the request it belongs to
+    last_frame: Frame | None = None  # the user's explicit choices in the last answered request
+
+
+class Reply(BaseModel):
+    """An answer to a clarifying question: a clicked option, a date range, or text for "Other"."""
+
+    clarification_id: str = Field(min_length=1, max_length=64)
+    option_id: str = Field(min_length=1, max_length=64)
+    text: str | None = Field(None, max_length=500)
+    start_date: str | None = Field(None, max_length=10)
+    end_date: str | None = Field(None, max_length=10)
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
-    session_id: str | None = None
+    message: str | None = Field(None, max_length=2000)
+    session_id: str | None = Field(None, max_length=64)
+    reply: Reply | None = None
+
+    @model_validator(mode="after")
+    def message_or_reply(self):
+        if self.reply is None and not (self.message or "").strip():
+            raise ValueError("Send a message or a reply to a question.")
+        return self
 
 
 class ResetRequest(BaseModel):
@@ -50,7 +92,7 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.repo = AirQualityRepository(client, settings)
     app.state.model, app.state.model_settings = build_model(settings)
-    app.state.sessions: dict[str, list[ModelMessage]] = {}
+    app.state.sessions: dict[str, Session] = {}
     yield
     client.close()
 
@@ -86,50 +128,140 @@ def health() -> dict:
     }
 
 
+def _meta(**extra) -> dict:
+    s = app.state.settings
+    return {"data_mode": s.data_mode, "llm_provider": s.llm_provider, "llm_model": s.llm_model, **extra}
+
+
+def _session(session_id: str) -> Session:
+    sessions: dict[str, Session] = app.state.sessions
+    if session_id not in sessions:
+        if len(sessions) >= MAX_SESSIONS:
+            sessions.pop(next(iter(sessions)))
+        sessions[session_id] = Session()
+    return sessions[session_id]
+
+
+def _ask(session_id: str, session: Session, clarification: Clarification, frame: Frame, **meta) -> dict:
+    """Open a clarifying question. It carries no evidence: nothing has been analysed yet."""
+    session.pending = Pending(clarification, frame)
+    return {
+        "session_id": session_id,
+        "type": "clarification",
+        "clarification": clarification.model_dump(mode="json"),
+        "answer": None,
+        "evidence": None,
+        "meta": _meta(**meta),
+    }
+
+
+def _ask_again(session_id: str, session: Session, pending: Pending, note: str) -> dict:
+    """The same question with a note on why the reply could not be used; a new id retires the old buttons."""
+    clarification = pending.clarification.model_copy(update={"id": uuid.uuid4().hex, "note": note})
+    return _ask(session_id, session, clarification, pending.frame)
+
+
+def _scope() -> DataScope | None:
+    try:
+        return DataScope.load(app.state.repo)
+    except (DataSourceError, DatasetNotConfigured) as exc:  # the tools will report it in the answer
+        log.warning("data scope unavailable: %s", exc)
+        return None
+
+
 @app.post("/api/chat")
 async def chat(req: ChatRequest) -> dict:
-    s = app.state.settings
-    sessions: dict[str, list[ModelMessage]] = app.state.sessions
     session_id = req.session_id or uuid.uuid4().hex
+    session = _session(session_id)
+    consumed: Pending | None = None  # restored if the run fails, so the user can answer again
+
+    # 1. Work out the request frame. Nothing below awaits before the open question is consumed,
+    #    so a double click or a stale option cannot start a second analysis.
+    if req.reply:
+        pending = session.pending
+        if pending is None or pending.clarification.id != req.reply.clarification_id:
+            raise HTTPException(409, detail=STALE_REPLY)
+        session.pending, consumed = None, pending
+        scope = _scope()
+        try:
+            frame, _ = apply_option(pending, req.reply.option_id, scope, req.reply.text,
+                                    req.reply.start_date, req.reply.end_date)
+        except ReplyProblem as exc:
+            return _ask_again(session_id, session, pending, str(exc))
+    else:
+        text = (req.message or "").strip()
+        pending, session.pending, frame = session.pending, None, None
+        scope = _scope()
+        if pending and text_answers_pending(pending, text):
+            consumed = pending
+            try:
+                frame = answer_with_text(pending, text, scope)
+            except ReplyProblem as exc:
+                return _ask_again(session_id, session, pending, str(exc))
+        if frame is None:  # a new request (an open question, if any, is dropped)
+            frame = Frame.from_text(text, scope, session.last_frame if is_follow_up(text) else None)
+            if frame.period and (problem := period_problem(frame.period, scope)):
+                frame.period = None
+                return _ask(session_id, session, backend_question(frame, scope, {"period"}, problem, "period"), frame)
+
+    # 2. Run the agent: it answers, or asks about one missing detail.
     evidence = Evidence()
-    deps = AgentDeps(tools=AirQualityTools(app.state.repo, s, evidence, question=req.message))
+    tools = AirQualityTools(app.state.repo, app.state.settings, evidence, frame=frame, scope=scope)
+    deps = AgentDeps(tools=tools, frame=frame, scope=scope)
     try:
         result = await agent.run(
-            req.message,
+            frame.prompt(scope),
             deps=deps,
             model=app.state.model,
             model_settings=app.state.model_settings,
-            message_history=sessions.get(session_id),
+            message_history=session.messages or None,
             usage_limits=UsageLimits(request_limit=10),
         )
     except (UsageLimitExceeded, UnexpectedModelBehavior) as exc:
-        # The model could not produce an answer that passes the checks. If the
-        # tools computed something, show those code-written facts instead.
         log.warning("agent gave up: %s", exc)
+        if not tools.analysis_ran:
+            # The model could not phrase a valid question: the backend asks the missing detail itself.
+            try:
+                question = backend_question(frame, scope, tools.refused)
+            except ValueError:
+                question = None
+            if question:
+                return _ask(session_id, session, question, frame, fallback=True)
         if not evidence.key_facts:
+            session.pending = session.pending or consumed
             raise HTTPException(502, detail="The agent could not answer this reliably. Try a more specific question.")
+        # The model could not produce an answer that passes the checks: show the code-written facts.
+        session.last_frame = resolved_values(frame, evidence.tool_calls)
         return {
             "session_id": session_id,
+            "type": "answer",
             "answer": "I could not phrase a reliable answer, so here are the results computed from the data:\n"
             + "\n".join(f"- {f}" for f in evidence.key_facts),
             "evidence": evidence.model_dump(mode="json"),
-            "meta": {"data_mode": s.data_mode, "llm_provider": s.llm_provider, "llm_model": s.llm_model, "fallback": True},
+            "settled": frame.settled_summary(scope),
+            "meta": _meta(fallback=True),
         }
     except ModelAPIError as exc:
         log.exception("model error")
+        session.pending = session.pending or consumed
         raise HTTPException(502, detail=f"The language model could not be reached ({type(exc).__name__}).")
     except AgentRunError as exc:
         log.exception("agent error")
+        session.pending = session.pending or consumed
         raise HTTPException(502, detail=f"The agent failed: {type(exc).__name__}.")
 
-    if len(sessions) >= MAX_SESSIONS and session_id not in sessions:
-        sessions.pop(next(iter(sessions)))
-    sessions[session_id] = trim_history(result.all_messages())
+    if isinstance(result.output, Clarification):
+        # Questions stay out of the model history; the frame carries what was settled.
+        return _ask(session_id, session, result.output, frame)
+    session.messages = trim_history(result.all_messages())
+    session.last_frame = resolved_values(frame, evidence.tool_calls)
     return {
         "session_id": session_id,
+        "type": "answer",
         "answer": result.output,
         "evidence": evidence.model_dump(mode="json"),
-        "meta": {"data_mode": s.data_mode, "llm_provider": s.llm_provider, "llm_model": s.llm_model},
+        "settled": session.last_frame.settled_summary(scope),
+        "meta": _meta(),
     }
 
 

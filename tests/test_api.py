@@ -4,14 +4,20 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
 from app import main
 
 
+def current_returns(messages):
+    """Tool results since the latest user message (earlier turns are only context)."""
+    last = max(i for i, m in enumerate(messages) if any(isinstance(p, UserPromptPart) and "<pyai:retry_feedback>" not in str(p.content) for p in getattr(m, "parts", [])))
+    return [p for m in messages[last:] for p in getattr(m, "parts", []) if isinstance(p, ToolReturnPart)]
+
+
 def scripted(messages, info):
-    returns = [p for m in messages for p in getattr(m, "parts", []) if isinstance(p, ToolReturnPart)]
+    returns = current_returns(messages)
     if not returns:
         return ModelResponse(parts=[ToolCallPart("compare_sensors", {"pollutant": "pm10"})])
     result = returns[-1].content
@@ -48,7 +54,7 @@ def test_health(client):
 
 
 def test_chat_returns_answer_with_code_recorded_evidence(client):
-    res = client.post("/api/chat", json={"message": "Which sensor had the highest PM10?"})
+    res = client.post("/api/chat", json={"message": "Which sensor had the highest PM10 average in the most recent week?"})
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["answer"].startswith("Highest average: Sample sensor 1")
@@ -59,7 +65,9 @@ def test_chat_returns_answer_with_code_recorded_evidence(client):
     assert "token" not in json.dumps(ev).lower()
 
     follow = client.post("/api/chat", json={"message": "And the week before?", "session_id": body["session_id"]})
-    assert follow.status_code == 200
+    assert follow.status_code == 200, follow.text
+    args = follow.json()["evidence"]["tool_calls"][0]["args"]
+    assert args == {"pollutant": "pm10", "weeks_before_latest": 1, "rank_by": "period_average"}
 
 
 def test_index_page(client):
@@ -68,7 +76,7 @@ def test_index_page(client):
 
 def test_invented_numbers_are_rejected_and_code_facts_shown(client):
     client.app.state.model = FunctionModel(inventing)
-    body = client.post("/api/chat", json={"message": "Which sensor had the highest PM10?"}).json()
+    body = client.post("/api/chat", json={"message": "Which sensor had the highest PM10 average in the most recent week?"}).json()
     assert body["meta"]["fallback"] is True
     assert "999" not in body["answer"] and "Ranking by period average" in body["answer"]
     assert any("999" in c for c in body["evidence"]["answer_checks"])

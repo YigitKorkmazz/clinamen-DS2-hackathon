@@ -1,14 +1,19 @@
 """One Pydantic AI agent with three tools. The model picks tools and explains
 results; numbers, sources and timestamps come from the tools (see tools.py),
-and the final answer is checked against the tool results (answer_check.py)."""
+and the final answer is checked against the tool results (answer_check.py).
+
+The run ends either with a text answer or with ask_user: a structured
+clarifying question (clarify.py) that the backend validates before the UI
+shows it as option buttons."""
 
 from dataclasses import dataclass
 
-from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai import Agent, ModelRetry, RunContext, ToolOutput
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
 from app.answer_check import check_answer
+from app.clarify import Clarification, DataScope, Frame, build_clarification
 from app.config import Settings
 from app.tools import AirQualityTools
 
@@ -22,13 +27,23 @@ How to work:
   one sensor and compare_sensors to compare several sensors.
 - Pollutant codes are pm10, pm25, no2, o3 and pm1. Always use the pollutant the user asked about.
   If it is not measured or has no data, say so; never answer with a different pollutant.
-  Only if the user names no pollutant, use pm10 and say that you chose it.
-- Periods: for "the most recent week", "last week", "the week before" etc. use weeks_before_latest
-  (0 = the most recent 7 days with data, 1 = the 7 days before that, ...). Never work out dates
-  yourself. Use start_date/end_date (YYYY-MM-DD) only when the user gives dates.
+- Periods: weeks_before_latest counts 7-day weeks back from the newest data (0 = the most recent
+  7 days with data, 1 = the 7 days before that). Never work out dates yourself.
 - The data can be older than today: say "the most recent data", not "today".
 - If a tool returns an error, fix the arguments and try again, or explain the problem.
-- If the question is unclear (which place, which period), ask one short question instead of guessing.
+
+Missing details (never guess them):
+- An analysis needs a period and a pollutant. A question about one sensor also needs the sensor.
+  A "highest / lowest / worst / best" question about sensors also needs the ranking measure:
+  the average over the period, or the single highest hourly reading.
+- The user's message lists the details already settled. Use them and never ask about them again.
+  Never fill a missing detail yourself, not even from earlier questions in this chat.
+- If a detail is missing, call ask_user for that one detail (one question per turn). The analysis
+  tools refuse to run while a detail is missing and tell you which one to ask about.
+
+What this app cannot do: download or export raw data, forecasts, periods longer than 62 days,
+pollutants that no sensor measures. If asked, say so in one sentence and suggest what is possible
+(summaries of up to 62 days, comparing sensors, listing sensors).
 
 How to answer:
 - Each tool result contains "facts": sentences written by the system from the computed data.
@@ -46,11 +61,46 @@ How to answer:
 @dataclass
 class AgentDeps:
     tools: AirQualityTools
+    frame: Frame | None = None
+    scope: DataScope | None = None
     sensor_context: str = ""
 
 
+def ask_user(
+    ctx: RunContext[AgentDeps],
+    slot: str,
+    question: str | None = None,
+    option_ids: list[str] | None = None,
+    option_labels: dict[str, str] | None = None,
+) -> Clarification:
+    """Ask the user ONE short question about a missing detail instead of guessing. This ends your
+    turn: the app shows the options as buttons and always adds "Other" with a text field.
+
+    Args:
+        slot: The missing detail: "period", "pollutant", "sensor", or "metric" (the ranking measure for
+            highest/lowest/worst questions about sensors).
+        question: One short question in the language of the user. No numbers, no results.
+        option_ids: Optional: only the options that fit. period: latest_week, previous_week, date_range.
+            metric: period_average, highest_hourly. pollutant: pm10, pm25, no2, o3. sensor: sensor ids.
+        option_labels: Optional: a label per option id, in the language of the user.
+    """
+    deps = ctx.deps
+    if deps.frame is None:
+        raise ModelRetry("Clarifying questions are not available here. Answer with what you have.")
+    try:
+        return build_clarification(str(slot).strip().lower(), deps.frame, deps.scope, deps.tools.refused,
+                                   question, option_ids, option_labels)
+    except ValueError as exc:
+        raise ModelRetry(f"This question cannot be asked: {exc}") from None
+
+
 # retries=3: small local models often need a few attempts at valid tool arguments.
-agent = Agent(deps_type=AgentDeps, output_type=str, instructions=INSTRUCTIONS, retries=3)
+agent = Agent(
+    deps_type=AgentDeps,
+    output_type=[str, ToolOutput(ask_user, name="ask_user")],
+    instructions=INSTRUCTIONS,
+    retries=3,
+)
 
 
 @agent.instructions
@@ -65,14 +115,30 @@ def data_context(ctx: RunContext[AgentDeps]) -> str:
         for s in sensors
     ]
     ctx.deps.sensor_context = "\n".join(lines)
-    return "Available air quality sensors:\n" + ctx.deps.sensor_context
+    scope = ctx.deps.scope
+    coverage = f"\nThe measurements cover {scope.first} to {scope.last}." if scope and scope.first else ""
+    return "Available air quality sensors:\n" + ctx.deps.sensor_context + coverage
 
 
 @agent.output_validator
-def validate_answer(ctx: RunContext[AgentDeps], output: str) -> str:
-    """Reject answers whose numbers, pollutant or caveats don't match the tool results."""
-    question = ctx.prompt if isinstance(ctx.prompt, str) else ""
-    evidence = ctx.deps.tools.evidence
+def validate_answer(ctx: RunContext[AgentDeps], output: str | Clarification) -> str | Clarification:
+    """Reject answers whose numbers, pollutant or caveats don't match the tool results.
+    Clarifying questions were already checked in ask_user (clarify.build_clarification)."""
+    if isinstance(output, Clarification):
+        return output
+    tools, frame = ctx.deps.tools, ctx.deps.frame
+    if frame is not None and not tools.analysis_ran:
+        missing = sorted(tools.refused) or (frame.missing() if output.strip().endswith("?") else [])
+        if missing:
+            raise ModelRetry(
+                f'A detail is missing ({", ".join(missing)}). Do not write the question as text and do not guess: '
+                f'call ask_user with slot "{missing[0]}".'
+            )
+    if frame is not None:
+        question = frame.prompt(ctx.deps.scope, for_check=True)
+    else:
+        question = ctx.prompt if isinstance(ctx.prompt, str) else ""
+    evidence = tools.evidence
     problems = check_answer(output, question, ctx.messages, evidence.tool_calls, ctx.deps.sensor_context)
     if problems:
         evidence.answer_checks.extend(p for p in problems if p not in evidence.answer_checks)
@@ -105,7 +171,7 @@ def summarize_air_quality(
     Args:
         sensor_id: The sensor id, for example "5401".
         pollutant: Pollutant code: pm10, pm25, no2, o3 or pm1.
-        weeks_before_latest: 0 = the most recent 7 days with data (the default), 1 = the 7 days before that, and so on.
+        weeks_before_latest: 0 = the most recent 7 days with data, 1 = the 7 days before that, and so on.
         start_date: Only when the user gives dates: first day, YYYY-MM-DD.
         end_date: Only when the user gives dates: last day, YYYY-MM-DD.
     """
@@ -120,17 +186,19 @@ def compare_sensors(
     weeks_before_latest: int | str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
+    rank_by: str | None = None,
 ) -> dict:
-    """Compare sensors for one pollutant over the same period and rank them by period average.
+    """Compare sensors for one pollutant over the same period and rank them.
 
     Args:
         pollutant: Pollutant code: pm10, pm25, no2, o3 or pm1.
         sensor_ids: Optional list of sensor ids. Omit to compare all sensors that measure the pollutant.
-        weeks_before_latest: 0 = the most recent 7 days with data (the default), 1 = the 7 days before that, and so on.
+        weeks_before_latest: 0 = the most recent 7 days with data, 1 = the 7 days before that, and so on.
         start_date: Only when the user gives dates: first day, YYYY-MM-DD.
         end_date: Only when the user gives dates: last day, YYYY-MM-DD.
+        rank_by: "period_average" (average over the period) or "highest_hourly" (single highest hourly reading).
     """
-    return ctx.deps.tools.compare_sensors(pollutant, sensor_ids, start_date, end_date, weeks_before_latest)
+    return ctx.deps.tools.compare_sensors(pollutant, sensor_ids, start_date, end_date, weeks_before_latest, rank_by)
 
 
 def build_model(settings: Settings) -> tuple[Model, ModelSettings]:
