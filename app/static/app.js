@@ -195,12 +195,24 @@
   }
 
   // ---- drawers (narrow screens) ---------------------------------------------------------
+  // Wide screens: the sources panel is a column that collapses (open by default).
+  // Narrower screens: it is a drawer over the chat.
+  const drawerMode = matchMedia("(max-width: 1200px)");
+
   function setDrawer(name, open) {
     app.classList.toggle(name + "-open", open);
     $("scrim").hidden = !(app.classList.contains("sidebar-open") || app.classList.contains("evidence-open"));
-    if (name === "evidence") $("openEvidence").setAttribute("aria-expanded", String(open));
+    syncSourcesButton();
   }
   function closeDrawers() { setDrawer("sidebar", false); setDrawer("evidence", false); }
+
+  const evidenceVisible = () =>
+    drawerMode.matches ? app.classList.contains("evidence-open") : !app.classList.contains("evidence-collapsed");
+  function syncSourcesButton() { $("toggleEvidence").setAttribute("aria-expanded", String(evidenceVisible())); }
+  function showEvidence(open) {
+    if (drawerMode.matches) setDrawer("evidence", open);
+    else { app.classList.toggle("evidence-collapsed", !open); syncSourcesButton(); }
+  }
 
   // ---- events -------------------------------------------------------------------------------
   const input = $("input");
@@ -226,13 +238,15 @@
     if (!chip) return;
     selected = Number(chip.dataset.turn);
     renderChat(); renderEvidence();
-    if (matchMedia("(max-width: 1200px)").matches) setDrawer("evidence", true);
+    showEvidence(true);
   });
   $("openSidebar").addEventListener("click", () => setDrawer("sidebar", true));
-  $("openEvidence").addEventListener("click", () => setDrawer("evidence", true));
-  $("closeEvidence").addEventListener("click", () => setDrawer("evidence", false));
+  $("toggleEvidence").addEventListener("click", () => showEvidence(!evidenceVisible()));
+  $("closeEvidence").addEventListener("click", () => showEvidence(false));
+  drawerMode.addEventListener("change", syncSourcesButton);
   $("scrim").addEventListener("click", closeDrawers);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawers(); });
 
   render();
+  syncSourcesButton();
 })();

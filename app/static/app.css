@@ -39,7 +39,12 @@ svg { display: block; }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; border-radius: 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.app { display: grid; grid-template-columns: 272px minmax(0, 1fr) 420px; height: 100dvh; }
+.app { display: grid; grid-template-columns: 272px minmax(0, 1fr) 420px; height: 100dvh; transition: grid-template-columns .28s var(--ease-out); }
+@media (min-width: 1201px) {
+  .app.evidence-collapsed { grid-template-columns: 272px minmax(0, 1fr) 0; }
+  .app.evidence-collapsed .evidence { visibility: hidden; border-left-color: transparent; }
+  .evidence-bar, .evidence-body { min-width: 420px; } /* keep content laid out while the column animates */
+}
 
 /* ---- Sidebar ------------------------------------------------------------ */
 .sidebar {
@@ -93,7 +98,6 @@ svg { display: block; }
 .history li:hover .history-delete, .history-delete:focus-visible, .history-item[aria-current="true"] + .history-delete { opacity: 1; }
 .history-delete:hover { background: rgba(244, 237, 226, .12); color: var(--cream); }
 .history-empty { margin: 4px 8px; font-size: 13px; color: rgba(244, 237, 226, .55); }
-.sidebar-foot { padding: 0 8px; font-size: 12px; color: rgba(244, 237, 226, .7); text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
 
 /* ---- Chat column ---------------------------------------------------------- */
 .chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--paper); }
@@ -105,7 +109,14 @@ svg { display: block; }
 .icon-btn { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; }
 .icon-btn svg { width: 20px; height: 20px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; fill: none; }
 .icon-btn:hover { background: rgba(31, 35, 40, .06); }
-.text-btn { min-height: 36px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--surface); font-size: 14px; font-weight: 550; }
+.text-btn {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 14px;
+  border: 1px solid var(--line-strong); border-radius: 2px; background: var(--surface); font-size: 14px; font-weight: 550;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.text-btn svg { width: 15px; height: 15px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.text-btn:hover { border-color: var(--teal); color: var(--teal); }
+.text-btn[aria-expanded="true"] { background: var(--teal-soft); border-color: var(--teal); color: var(--teal-deep); }
 .only-narrow, .only-medium { display: none; }
 
 .scroller { flex: 1; min-height: 0; overflow-y: auto; scroll-behavior: smooth; }
@@ -168,7 +179,7 @@ svg { display: block; }
 .answer-tools { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; font-size: 13px; font-weight: 550;
-  border: 1px solid var(--line-strong); border-radius: 99px; background: var(--surface); color: var(--ink-soft);
+  border: 1px solid var(--line-strong); border-radius: 2px; background: var(--surface); color: var(--ink-soft);
 }
 .chip svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; }
 .chip:hover { border-color: var(--teal); color: var(--teal); }
@@ -199,7 +210,7 @@ svg { display: block; }
 .send:disabled { opacity: .45; cursor: wait; }
 
 /* ---- Evidence panel ------------------------------------------------------- */
-.evidence { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-left: 1px solid var(--line); z-index: 20; }
+.evidence { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--surface); border-left: 1px solid var(--line); z-index: 20; }
 .evidence-bar { display: flex; align-items: center; justify-content: space-between; min-height: 60px; padding: 0 22px; border-bottom: 1px solid var(--line); }
 .evidence-bar h2 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .evidence-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 22px 28px; }
