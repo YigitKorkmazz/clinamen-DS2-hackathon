@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clinamen</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,300..600&family=Instrument+Sans:wght@400..600&display=swap">
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <aside class="sidebar" id="sidebar" aria-label="Chats">
+    <div class="brand">
+      <svg class="swerve" viewBox="0 0 32 24" aria-hidden="true"><path d="M2 20 C 12 20, 14 5, 27 5"/><circle cx="27" cy="5" r="3"/></svg>
+      <span class="wordmark">clinamen</span>
+      <button class="icon-btn sidebar-close" id="closeSidebar" type="button" aria-label="Close chat history" aria-controls="sidebar">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M8 3.5v13"/></svg>
+      </button>
+    </div>
+    <button class="new-chat" id="newChat" type="button">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+      New chat
+    </button>
+    <nav class="history" aria-label="Chat history">
+      <p class="history-label">Recent</p>
+      <ul id="history"></ul>
+      <p class="history-empty" id="historyEmpty">Your conversations will be kept here, on this device.</p>
+    </nav>
+  </aside>
+
+  <main class="chat" id="chat">
+    <div class="chat-bar">
+      <button class="icon-btn" id="openSidebar" type="button" aria-label="Open chat history" aria-controls="sidebar">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M8 3.5v13"/></svg>
+      </button>
+      <h1 class="chat-title" id="chatTitle">New conversation</h1>
+    </div>
+
+    <div class="scroller" id="scroller">
+      <section class="welcome" id="welcome" aria-labelledby="welcomeTitle">
+        <div class="hero">
+          <div class="hero-photos" aria-hidden="true">
+            <div class="hero-photo" style="background-image:url('static/img/park.jpg'); background-position: 40% 60%"></div>
+            <div class="hero-photo" style="background-image:url('static/img/lake.jpg'); background-position: 50% 32%"></div>
+            <div class="hero-photo" style="background-image:url('static/img/church.jpg'); background-position: 50% 30%"></div>
+            <div class="hero-grade"></div>
+          </div>
+          <div class="welcome-copy">
+            <p class="eyebrow">Murska Sobota · Pomurje</p>
+            <h2 id="welcomeTitle">What is the air like<br><em>where you live?</em></h2>
+            <p class="lede">Ask in your own words. Every answer is computed from the pilot's sensor data and shows where its numbers came from.</p>
+          </div>
+        </div>
+        <div class="suggestions" id="suggestions">
+          <button type="button">Which sensor had the highest PM10 in the most recent week?</button>
+          <button type="button">Was the air in Rakičan within EU limits recently?</button>
+          <button type="button">Compare NO2 across all sensors between 2026-11-08 and 2026-11-14</button>
+          <button type="button">Where was the air worst in the most recent week?</button>
+        </div>
+      </section>
+      <ol class="messages" id="messages" aria-live="polite"></ol>
+    </div>
+
+    <form class="composer" id="form">
+      <label class="sr-only" for="input">Your question</label>
+      <textarea id="input" rows="1" placeholder="Ask about air quality…" autocomplete="off"></textarea>
+      <button class="send" id="send" type="submit" aria-label="Send">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg>
+      </button>
+    </form>
+  </main>
+
+  <aside class="evidence" id="evidencePanel" aria-labelledby="evidenceTitle">
+    <div class="evidence-bar">
+      <h2 id="evidenceTitle">Data behind the answer</h2>
+      <button class="icon-btn" id="closeEvidence" type="button" aria-label="Close sources">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+      </button>
+    </div>
+    <div class="evidence-body" id="evidence">
+      <div class="evidence-empty">
+        <div class="arch" aria-hidden="true"></div>
+        <p>Sources, sensors, periods and charts for each answer appear here.</p>
+        <p class="fine">They are recorded by the code that fetched the data, not written by the model.</p>
+      </div>
+    </div>
+  </aside>
+
+  <div class="scrim" id="scrim" hidden></div>
+</div>
+<script src="static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: {{ .Release.Name }}-msairagentcomponent1
+  namespace: {{ .Release.Namespace }}
+spec:
+  interval: 10m
+  chart:
+    spec:
+      chart: ./charts/ds2modulebase4
+      version: '1.0.0'
+      sourceRef:
+        kind: GitRepository
+        name: ds2charts
+        namespace: ds2
+      interval: 10m
+  values:
+    app:
+      name: msairagentcomponent1
+      port: 8080
+      env: true
+    image:
+      name: msairagent
+      tag: "0.1.0"
+    service:
+      port: 8080
+    module:
+      name: {{ .Release.Name }}
+    {{- toYaml .Values.msairagentcomponent1 | nindent 4 }}

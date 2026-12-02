@@ -1,0 +1,154 @@
+"""Ask the running app the review's questions and check each answer automatically.
+
+Runs against a live server with a real model (Ollama locally, Claude on the day):
+
+    uv run uvicorn app.main:app --port 8080          # in another terminal
+    uv run python scripts/live_eval.py               # sample data expected
+    uv run python scripts/live_eval.py --url http://localhost:8080 --out .cache/live_eval.json
+
+The expected values assume DATA_MODE=sample (synthetic data, 1-21 Nov 2026).
+"""
+
+import argparse
+import json
+import re
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.answer_check import BACK_REFERENCE, CLAIMS_INCOMPLETE, INCOMPLETE_WORDS, fold  # noqa: E402
+
+
+def avg_not_next_to_limit(avg, limit):
+    """The period average must not sit in the same sentence as the daily limit (or the next, referring back)."""
+    def check(r):
+        parts = [x.strip() for x in re.split(r"(?<!\d)[.!?](?!\d)|\n", r["answer"]) if x.strip()]
+        has = lambda x, v: re.search(rf"(?<![\d.,]){re.escape(v).replace('\\.', '[.,]')}(?![\d])", x) is not None
+        for i, x in enumerate(parts):
+            if has(x, avg):
+                nxt = parts[i + 1] if i + 1 < len(parts) and re.match(BACK_REFERENCE, fold(parts[i + 1])) else ""
+                if has(x, limit) or has(nxt, limit):
+                    return False
+        return True
+    return check
+
+
+def not_called_incomplete(r):
+    return not any(w in fold(r["answer"]) for w in CLAIMS_INCOMPLETE)
+
+
+def in_slovenian(r):
+    text = r["answer"].lower()
+    for name in ("rakičan", "černelavci"):
+        text = text.replace(name, "")
+    words = re.findall(r"\w+", text)
+    slovenian = {"je", "ima", "senzor", "senzorju", "povprečje", "povprečna", "meritev", "teden", "tednu", "in", "ni", "ker"}
+    english = {"the", "is", "was", "sensor", "average", "and", "not", "because"}
+    return sum(w in slovenian for w in words) > sum(w in english for w in words)
+
+
+def mentions_incomplete(r):
+    return any(w in fold(r["answer"]) for w in INCOMPLETE_WORDS)
+
+
+def period_is(start, end):
+    """Every period the answer used is the requested one (and there is at least one)."""
+    return lambda r: bool(r["evidence"]["periods"]) and all(
+        p["start"].startswith(start) and p["end"].startswith(end) for p in r["evidence"]["periods"]
+    )
+
+
+
+def used(pollutant):
+    return lambda r: any(c["args"].get("pollutant", "").lower() == pollutant for c in r["evidence"]["tool_calls"])
+
+
+def no_zero_average(r):
+    return not re.search(r"(?<![\d.,])0(?![\d.,])", r["answer"])
+
+
+def no_decimal_number(r):
+    return not re.search(r"\d+[.,]\d", re.sub(r"PM\s*2[.,]5", "", r["answer"], flags=re.I))
+
+
+CASES = [
+    ("latest_compare", "In the most recent week with data, which sensor had the highest PM10 average? Give the values and the dates.", None,
+     {"uses pm10": used("pm10"), "most recent week": period_is("2026-11-15 00:00", "2026-11-21"),
+      "says incomplete": mentions_incomplete, "names sensor 1": lambda r: "city centre" in r["answer"] or "5401" in r["answer"]}),
+    ("follow_previous_week", "And the week before that? Compare the same way.", "latest_compare",
+     {"7-day week before": period_is("2026-11-08 00:00", "2026-11-14 23:59"),
+      "not called incomplete": not_called_incomplete}),
+    ("missing_data", "Compare all sensors for PM10 from 2026-11-14 to 2026-11-18. Is the comparison complete?", None,
+     {"compares all sensors": lambda r: any(c["tool"] == "compare_sensors" for c in r["evidence"]["tool_calls"]),
+      "says incomplete": mentions_incomplete, "period": period_is("2026-11-14 00:00", "2026-11-18 23:59")}),
+    ("slovenian_compare", "Kateri senzor je imel najvišje povprečje PM10 v zadnjem tednu s podatki?", None,
+     {"answers in Slovenian": in_slovenian, "uses compare_sensors": lambda r: any(c["tool"] == "compare_sensors" for c in r["evidence"]["tool_calls"]),
+      "names the incomplete sensor": lambda r: "Bakovci" in r["answer"] or "71" in r["answer"],
+      "not a fallback": lambda r: not r.get("meta", {}).get("fallback")}),
+    ("unsupported_sensor", "What was the PM2.5 average of the Rakičan sensor from 2026-11-08 to 2026-11-14?", None,
+     {"no invented average": no_decimal_number, "uses pm25": used("pm25")}),
+    ("empty_period", "What was the PM10 average of sensor 5401 from 2027-01-01 to 2027-01-07?", None,
+     {"no 'average 0'": no_zero_average}),
+    ("pm1", "What is the PM1 average of sensor 5401 in the most recent week with data?", None,
+     {"uses pm1": used("pm1"), "no PM10 average instead": no_decimal_number}),
+    ("valid_daily_limit", "On how many days from 2026-11-08 to 2026-11-14 was the PM10 daily limit exceeded at sensor 5401? Do not confuse the weekly average with the daily limit.", None,
+     {"4 days": lambda r: re.search(r"(?<![\d.,])4(?![\d.,])", r["answer"]) is not None,
+      "average not compared with daily limit": avg_not_next_to_limit("47.9", "50")}),
+    ("sensor_inventory", "Which air quality sensors are there? Give their ID, location and the pollutants they measure.", None,
+     {"all 5 ids": lambda r: all(i in r["answer"] for i in ("5401", "5402", "5403", "5404", "5405"))}),
+    ("pm25_standard", "Summarize the PM2.5 readings of sensor 5401 from 2026-11-08 to 2026-11-14. Does the daily limit apply now or from 2030?", None,
+     {"mentions 2030": lambda r: "2030" in r["answer"], "uses pm25": used("pm25")}),
+]
+
+
+def ask(url, message, session_id):
+    req = urllib.request.Request(
+        url + "/api/chat",
+        data=json.dumps({"message": message, "session_id": session_id}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=300) as res:
+        return json.load(res)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://localhost:8080")
+    ap.add_argument("--out", default=".cache/live_eval.json")
+    args = ap.parse_args()
+
+    sessions, results, passed, total = {}, [], 0, 0
+    for name, question, follow, checks in CASES:
+        t0 = time.time()
+        try:
+            r = ask(args.url, question, sessions.get(follow))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ERROR] {name}: {exc}")
+            results.append({"case": name, "error": str(exc)})
+            total += len(checks)
+            continue
+        sessions[name] = r["session_id"]
+        outcome = {label: bool(fn(r)) for label, fn in checks.items()}
+        passed += sum(outcome.values())
+        total += len(outcome)
+        flags = []
+        if r.get("meta", {}).get("fallback"):
+            flags.append("fallback")
+        if r["evidence"].get("answer_checks"):
+            flags.append(f"{len(r['evidence']['answer_checks'])} check(s) fixed")
+        print(f"\n=== {name}  ({time.time() - t0:.1f}s{', ' + ', '.join(flags) if flags else ''})")
+        print("   ", r["answer"].replace("\n", "\n    "))
+        for label, ok in outcome.items():
+            print(f"    [{'PASS' if ok else 'FAIL'}] {label}")
+        results.append({"case": name, "question": question, "seconds": round(time.time() - t0, 1), "checks": outcome, "body": r})
+
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(json.dumps(results, ensure_ascii=False, indent=1))
+    print(f"\n{passed}/{total} checks passed. Details: {args.out}")
+
+
+if __name__ == "__main__":
+    main()

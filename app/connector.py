@@ -1,0 +1,217 @@
+"""HTTP access to the DS2 Connector data endpoints, with paging and a disk cache.
+
+Per the hackathon guide: each dataset has an endpoint URL and a token, sent in
+the Authorization header. Large datasets are paged with page/pageSize and the
+records sit in an "items" array; some endpoints also accept fromTime/toTime.
+Response shapes vary per dataset, so extraction is deliberately tolerant.
+"""
+
+import hashlib
+import json
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+
+from app.config import Settings
+from app.datasets import DATASETS, endpoint_for
+from app.provenance import SourceRecord
+
+LIST_KEYS = ("items", "data", "results", "records", "features", "rows")
+PAGING_KEYS = ("page", "pageSize", "total")
+
+
+class DataSourceError(RuntimeError):
+    """A data request failed. Messages never contain the token."""
+
+
+@dataclass
+class FetchResult:
+    items: list[dict[str, Any]]
+    source: SourceRecord
+    first_body: Any = field(default=None, repr=False)  # raw first response, for the profiler
+
+
+def extract_items(body: Any) -> tuple[list[dict[str, Any]], int | None, bool]:
+    """Return (records, total, looks_paginated) from one response body."""
+    if isinstance(body, list):
+        return [r if isinstance(r, dict) else {"value": r} for r in body], None, False
+    if isinstance(body, dict):
+        paginated = any(k in body for k in PAGING_KEYS)
+        total = body.get("total") if isinstance(body.get("total"), int) else None
+        for key in LIST_KEYS:
+            if isinstance(body.get(key), list):
+                return [r if isinstance(r, dict) else {"value": r} for r in body[key]], total, paginated
+        for value in body.values():  # unknown wrapper: first list of objects
+            if isinstance(value, list) and value and isinstance(value[0], dict):
+                return value, total, paginated
+        return [body], total, False
+    return [], None, False
+
+
+class ConnectorClient:
+    def __init__(
+        self,
+        settings: Settings,
+        transport: httpx.BaseTransport | None = None,
+        origin_label: str = "api",
+        use_cache: bool = True,
+    ):
+        self.settings = settings
+        self.origin_label = origin_label
+        self.use_cache = use_cache
+        self._http = httpx.Client(timeout=settings.request_timeout_seconds, transport=transport)
+
+    def close(self) -> None:
+        self._http.close()
+
+    # ---- public -----------------------------------------------------------
+
+    def fetch(
+        self,
+        key: str,
+        params: dict[str, Any] | None = None,
+        *,
+        all_pages: bool = True,
+        page_size: int | None = None,
+        max_pages: int | None = None,
+        start_page: int = 1,
+        use_cache: bool | None = None,
+    ) -> FetchResult:
+        url, token = endpoint_for(key, self.settings)
+        params = {k: v for k, v in (params or {}).items() if v is not None}
+        size = page_size or self.settings.page_size
+        limit = (max_pages or self.settings.max_pages) if all_pages else 1
+        cache_on = self.use_cache if use_cache is None else use_cache
+
+        cache_file = self._cache_path(key, url, params, size, limit, start_page)
+        if cache_on:
+            cached = self._read_cache(cache_file)
+            if cached is not None:
+                return self._result(key, url, params, cached, origin="cache")
+
+        payload = self._download(key, url, token, params, size, limit, start_page)
+        if cache_on:
+            self._write_cache(cache_file, payload)
+        return self._result(key, url, params, payload, origin=self.origin_label)
+
+    # ---- internals ----------------------------------------------------------
+
+    def _download(self, key, url, token, params, size, limit, start_page=1) -> dict[str, Any]:
+        items: list[dict[str, Any]] = []
+        total: int | None = None
+        pages = 0
+        truncated = False
+        first_body = None
+        previous_page: list[dict[str, Any]] | None = None
+        fetched_at = datetime.now(UTC)
+
+        page = start_page
+        while True:
+            body = self._get(key, url, token, {**params, "page": page, "pageSize": size})
+            pages += 1
+            if first_body is None:
+                first_body = body
+            page_items, page_total, paginated = extract_items(body)
+            total = page_total if page_total is not None else total
+
+            if previous_page is not None and page_items == previous_page:
+                # The endpoint ignores the page parameter: we cannot read further.
+                truncated = total is None or len(items) < total
+                break
+            items.extend(page_items)
+            previous_page = page_items
+
+            if not paginated or not page_items:
+                break
+            if total is not None:
+                if len(items) >= total:
+                    break
+                # The server may cap pageSize below what we asked for: keep going
+                # as long as it reports more records.
+            elif len(page_items) < size:
+                break
+            if pages >= limit:
+                truncated = True
+                break
+            page += 1
+        if total is not None and len(items) < total and paginated and not truncated:
+            truncated = True  # an empty page arrived before the reported total
+
+        return {
+            "fetched_at": fetched_at.isoformat(),
+            "items": items,
+            "total": total,
+            "pages": pages,
+            "truncated": truncated,
+            "first_body": first_body,
+        }
+
+    def _get(self, key: str, url: str, token: str, params: dict[str, Any]) -> Any:
+        scheme = self.settings.auth_scheme.strip()
+        headers = {"Authorization": f"{scheme} {token}" if scheme else token, "Accept": "application/json"}
+        last_error: Exception | None = None
+        for attempt in range(2):
+            try:
+                response = self._http.get(url, params=params, headers=headers)
+                if response.status_code in (401, 403):
+                    raise DataSourceError(
+                        f"'{key}': the endpoint rejected the token (HTTP {response.status_code}). "
+                        "Tokens are per dataset; fetch a fresh one in the Local Catalog."
+                    )
+                if response.status_code >= 500 and attempt == 0:
+                    time.sleep(1)
+                    continue
+                response.raise_for_status()
+                try:
+                    return response.json()
+                except json.JSONDecodeError as exc:
+                    raise DataSourceError(f"'{key}': the endpoint did not return JSON.") from exc
+            except httpx.HTTPStatusError as exc:
+                raise DataSourceError(f"'{key}': HTTP {exc.response.status_code} from the endpoint.") from None
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                last_error = exc
+                if attempt == 0:
+                    time.sleep(1)
+                    continue
+        raise DataSourceError(f"'{key}': could not reach the endpoint ({type(last_error).__name__}).")
+
+    def _result(self, key, url, params, payload, origin) -> FetchResult:
+        record = SourceRecord(
+            dataset=key,
+            catalog_id=DATASETS[key].catalog_id,
+            origin=origin,
+            fetched_at=datetime.fromisoformat(payload["fetched_at"]),
+            endpoint=url,
+            params=params,
+            records=len(payload["items"]),
+            total_available=payload.get("total"),
+            pages=payload.get("pages", 0),
+            truncated=payload.get("truncated", False),
+        )
+        return FetchResult(items=payload["items"], source=record, first_body=payload.get("first_body"))
+
+    def _cache_path(self, key, url, params, size, limit, start_page=1):
+        digest = hashlib.sha256(
+            json.dumps([key, url, params, size, limit, start_page], sort_keys=True, default=str).encode()
+        ).hexdigest()[:24]
+        return self.settings.cache_dir / f"{key}-{digest}.json"
+
+    def _read_cache(self, path) -> dict[str, Any] | None:
+        try:
+            payload = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            return None
+        age = datetime.now(UTC) - datetime.fromisoformat(payload["fetched_at"])
+        if age.total_seconds() > self.settings.cache_ttl_seconds:
+            return None
+        return payload
+
+    def _write_cache(self, path, payload) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, default=str))
+        except OSError:
+            pass  # caching is best-effort

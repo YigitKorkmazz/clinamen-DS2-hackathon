@@ -1,0 +1,75 @@
+{
+  "_source": "European Commission, EU air quality standards: https://environment.ec.europa.eu/topics/air/air-quality/eu-air-quality-standards_en (read 2026-12-02). 'In force now' = Directive 2008/50/EC. 'From 2030' = revised Directive (EU) 2024/2881 as summarised on that page. WHO 2021 guideline values are NOT included because they could not be confirmed from a fetched source yet.",
+  "pollutants": {
+    "pm10": {
+      "name": "PM10",
+      "description": "Particles up to 10 micrometres: dust, soot, road wear, wood and coal heating.",
+      "unit": "µg/m³",
+      "checks": [
+        {"averaging": "day", "value": 50, "in_force": "now", "label": "EU daily limit 50 µg/m³, in force now (may be exceeded on at most 35 days a year)"},
+        {"averaging": "day", "value": 45, "in_force": "from 2030", "label": "EU daily limit 45 µg/m³ from 2030 (at most 18 days a year)"}
+      ],
+      "limits": [
+        {"standard": "EU, in force now (2008/50/EC)", "averaging": "24 hours", "value": 50, "allowed_exceedances": "35 days per year"},
+        {"standard": "EU, in force now (2008/50/EC)", "averaging": "calendar year", "value": 40},
+        {"standard": "EU, from 2030 (2024/2881)", "averaging": "24 hours", "value": 45, "allowed_exceedances": "18 days per year"},
+        {"standard": "EU, from 2030 (2024/2881)", "averaging": "calendar year", "value": 20}
+      ]
+    },
+    "pm25": {
+      "name": "PM2.5",
+      "description": "Fine particles up to 2.5 micrometres; they reach deep into the lungs. Mostly from combustion (heating, traffic).",
+      "unit": "µg/m³",
+      "no_daily_limit_now": "There is no EU daily limit for PM2.5 in force now; the only limit in force is the annual average of 25 µg/m³, which cannot be judged from a few days of data.",
+      "checks": [
+        {"averaging": "day", "value": 25, "in_force": "from 2030", "label": "EU daily limit 25 µg/m³ from 2030 (at most 18 days a year); not in force yet"}
+      ],
+      "limits": [
+        {"standard": "EU, in force now (2008/50/EC)", "averaging": "calendar year", "value": 25},
+        {"standard": "EU, from 2030 (2024/2881)", "averaging": "24 hours", "value": 25, "allowed_exceedances": "18 days per year"},
+        {"standard": "EU, from 2030 (2024/2881)", "averaging": "calendar year", "value": 10}
+      ]
+    },
+    "no2": {
+      "name": "NO2 (nitrogen dioxide)",
+      "description": "Gas produced mainly by road traffic (especially diesel engines) and combustion.",
+      "unit": "µg/m³",
+      "checks": [
+        {"averaging": "hour", "value": 200, "in_force": "now", "label": "EU hourly limit 200 µg/m³, in force now (at most 18 hours a year)"},
+        {"averaging": "day", "value": 50, "in_force": "from 2030", "label": "EU daily limit 50 µg/m³ from 2030 (at most 18 days a year)"}
+      ],
+      "limits": [
+        {"standard": "EU, in force now (2008/50/EC)", "averaging": "1 hour", "value": 200, "allowed_exceedances": "18 hours per year"},
+        {"standard": "EU, in force now (2008/50/EC)", "averaging": "calendar year", "value": 40},
+        {"standard": "EU, from 2030 (2024/2881)", "averaging": "1 hour", "value": 200, "allowed_exceedances": "3 hours per year"},
+        {"standard": "EU, from 2030 (2024/2881)", "averaging": "24 hours", "value": 50, "allowed_exceedances": "18 days per year"},
+        {"standard": "EU, from 2030 (2024/2881)", "averaging": "calendar year", "value": 20}
+      ]
+    },
+    "o3": {
+      "name": "O3 (ozone)",
+      "description": "Formed in sunlight from other pollutants; highest on sunny afternoons, usually low in winter.",
+      "unit": "µg/m³",
+      "checks": [
+        {"averaging": "8h", "value": 120, "in_force": "now", "label": "EU target value 120 µg/m³ for the highest 8-hour average of a day, in force now"}
+      ],
+      "limits": [
+        {"standard": "EU, in force now (2008/50/EC): target value", "averaging": "maximum daily 8-hour mean, averaged over 3 years", "value": 120, "allowed_exceedances": "25 days per year"},
+        {"standard": "EU, in force now (2008/50/EC): long-term objective", "averaging": "maximum daily 8-hour mean", "value": 120},
+        {"standard": "EU, from 2030 (2024/2881): target value", "averaging": "maximum daily 8-hour mean", "value": 120, "allowed_exceedances": "18 days per year"},
+        {"standard": "EU, revised directive (2024/2881): long-term objective", "averaging": "maximum daily 8-hour mean", "value": 100, "allowed_exceedances": "3 days per year"}
+      ]
+    },
+    "pm1": {
+      "name": "PM1",
+      "description": "Particles up to 1 micrometre. There is no EU limit value for PM1.",
+      "unit": "µg/m³",
+      "checks": [],
+      "limits": []
+    }
+  },
+  "notes": [
+    "Annual limits cannot be judged from a few days of data; a short-period average is only an indication.",
+    "This agent only counts a daily value when at least 18 of the 24 hours have a reading (its own completeness rule, not a quoted legal text)."
+  ]
+}
