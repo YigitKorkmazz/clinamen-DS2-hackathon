@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murska Sobota air quality agent</title>
+<style>
+  :root {
+    --bg: #f6f7f8; --panel: #ffffff; --ink: #1d2327; --muted: #5f6b73; --line: #e2e6e9;
+    --accent: #0f766e; --accent-soft: #e6f3f1; --warn: #9a5b00; --warn-soft: #fff4e0;
+    --user: #0f766e; --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .badge.sample { background: var(--warn-soft); color: var(--warn); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; padding: 16px 24px; height: calc(100vh - 62px); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { max-width: 92%; padding: 10px 14px; border-radius: var(--radius); white-space: normal; }
+  .msg.user { align-self: flex-end; background: var(--user); color: #fff; }
+  .msg.agent { align-self: flex-start; background: #f1f3f4; }
+  .msg.error { align-self: flex-start; background: #fdecec; color: #8a1c1c; }
+  .msg p { margin: 0 0 6px; } .msg p:last-child { margin: 0; } .msg ul { margin: 4px 0 6px; padding-left: 20px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; }
+  .examples button { border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 4px 10px; font-size: 13px; cursor: pointer; color: var(--ink); }
+  .examples button:hover { border-color: var(--accent); color: var(--accent); }
+  form { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  textarea { flex: 1; resize: none; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; height: 44px; }
+  form button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 0 16px; font-weight: 600; cursor: pointer; }
+  form button:disabled { opacity: .5; cursor: wait; }
+  #evidence { flex: 1; overflow-y: auto; padding: 16px; }
+  #evidence .empty { color: var(--muted); }
+  .block { margin-bottom: 18px; }
+  .block h3 { font-size: 14px; margin: 0 0 6px; }
+  .warn { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 8px 12px; margin-bottom: 6px; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  code { font-size: 12px; word-break: break-all; }
+  .origin { font-weight: 600; } .origin.api { color: var(--accent); } .origin.cache { color: #475569; } .origin.sample { color: var(--warn); }
+  .chart { margin-bottom: 10px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 5px; vertical-align: middle; background: var(--c); }
+  .muted { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Murska Sobota air quality</h1>
+  <span class="sub">Ask about the DS2 pilot data in plain words</span>
+  <span id="mode" class="badge">…</span>
+  <span id="model" class="muted"></span>
+</header>
+<main>
+  <section>
+    <h2>Conversation</h2>
+    <div id="messages"></div>
+    <div class="examples" id="examples">
+      <button>Which sensor had the highest PM10 in the most recent week?</button>
+      <button>Was the air in Rakičan within EU limits recently?</button>
+      <button>Compare NO2 across all sensors between 2026-11-08 and 2026-11-14</button>
+      <button>Geçen hafta hava en kötü nerede?</button>
+    </div>
+    <form id="form">
+      <textarea id="input" placeholder="Ask a question…" autocomplete="off"></textarea>
+      <button id="send" type="submit">Send</button>
+    </form>
+  </section>
+  <section>
+    <h2>Data behind the answer</h2>
+    <div id="evidence"><p class="empty">Sources, sensors, periods and charts for each answer appear here. They are recorded by the code that fetched the data, not written by the model.</p></div>
+  </section>
+</main>
+<script>
+const COLORS = ["#0f766e", "#b45309", "#7c3aed", "#db2777", "#2563eb", "#4d7c0f", "#0891b2", "#a16207"]; // limit line is #be123c
+let sessionId = null;
+const $ = (id) => document.getElementById(id);
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+function renderText(text) {
+  // Minimal, safe formatting: paragraphs, "- " bullets, **bold**.
+  const html = [];
+  let list = [];
+  const flush = () => { if (list.length) { html.push("<ul>" + list.join("") + "</ul>"); list = []; } };
+  for (const raw of String(text).split("\n")) {
+    const line = esc(raw).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    if (/^\s*[-*•]\s+/.test(raw)) { list.push("<li>" + line.replace(/^\s*[-*•]\s+/, "") + "</li>"); continue; }
+    flush();
+    if (line.trim()) html.push("<p>" + line + "</p>");
+  }
+  flush();
+  return html.join("");
+}
+
+function addMessage(kind, text) {
+  const div = document.createElement("div");
+  div.className = "msg " + kind;
+  div.innerHTML = kind === "user" ? esc(text) : renderText(text);
+  $("messages").appendChild(div);
+  $("messages").scrollTop = $("messages").scrollHeight;
+  return div;
+}
+
+function fmtTime(iso) { return iso ? new Date(iso).toISOString().replace("T", " ").slice(0, 16) + " UTC" : ""; }
+
+function chartSVG(chart) {
+  const W = 560, H = 220, L = 44, R = 12, T = 12, B = 28;
+  const labels = [...new Set(chart.series.flatMap(s => s.points.map(p => p[0])))].sort();
+  const values = chart.series.flatMap(s => s.points.map(p => p[1])).filter(v => v !== null);
+  if (!labels.length || !values.length) return "<p class='muted'>No values to plot.</p>";
+  const maxV = Math.max(...values, chart.limit_value || 0) * 1.1, minV = 0;
+  const x = (i) => L + (labels.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (labels.length - 1));
+  const y = (v) => T + (H - T - B) * (1 - (v - minV) / (maxV - minV));
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(chart.title)}">`;
+  for (let k = 0; k <= 4; k++) {
+    const v = minV + (maxV - minV) * k / 4;
+    svg += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e2e6e9"/><text x="${L - 6}" y="${y(v) + 4}" font-size="10" text-anchor="end" fill="#5f6b73">${Math.round(v)}</text>`;
+  }
+  const step = Math.max(1, Math.ceil(labels.length / 7));
+  labels.forEach((lab, i) => { if (i % step === 0) svg += `<text x="${x(i)}" y="${H - 8}" font-size="10" text-anchor="middle" fill="#5f6b73">${esc(chart.granularity === "hour" ? lab.slice(5, 13).replace("T", " ") + "h" : lab.slice(5))}</text>`; });
+  if (chart.limit_value) {
+    svg += `<line x1="${L}" x2="${W - R}" y1="${y(chart.limit_value)}" y2="${y(chart.limit_value)}" stroke="#be123c" stroke-dasharray="5 4"/>`;
+  }
+  chart.series.forEach((s, si) => {
+    const idx = new Map(s.points.map(p => [p[0], p[1]]));
+    let d = "", pen = false;
+    labels.forEach((lab, i) => {
+      const v = idx.get(lab);
+      if (v === undefined || v === null) { pen = false; return; }
+      d += (pen ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1) + " "; pen = true;
+    });
+    svg += `<path d="${d}" fill="none" stroke="${COLORS[si % COLORS.length]}" stroke-width="2" stroke-linejoin="round"/>`;
+  });
+  svg += "</svg>";
+  const legend = chart.series.map((s, si) => `<span style="--c:${COLORS[si % COLORS.length]}">${esc(s.name)}</span>`).join("")
+    + (chart.limit_value ? `<span style="--c:#be123c">${esc(chart.limit_label)}</span>` : "");
+  return svg + `<div class="legend">${legend}</div>`;
+}
+
+function renderEvidence(ev) {
+  const parts = [];
+  if (ev.warnings.length) parts.push(`<div class="block">${ev.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join("")}</div>`);
+  ev.charts.forEach(c => parts.push(`<div class="block chart"><h3>${esc(c.title)} <span class="muted">(${esc(c.unit)})</span></h3>${chartSVG(c)}</div>`));
+  if (ev.periods.length) parts.push(`<div class="block"><h3>Period</h3>${ev.periods.map(p => `<div>${esc(p.start)} → ${esc(p.end)}</div>`).join("")}</div>`);
+  if (ev.sensors.length) parts.push(`<div class="block"><h3>Sensors used</h3><table><tr><th>ID</th><th>Name</th><th>Area</th><th>Measures</th></tr>${
+    ev.sensors.map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${esc(s.area)}</td><td>${esc(Array.isArray(s.pollutants) ? s.pollutants.join(", ") : s.pollutants)}</td></tr>`).join("")}</table></div>`);
+  if (ev.sources.length) parts.push(`<div class="block"><h3>Data sources</h3><table><tr><th>Dataset</th><th>From</th><th>Fetched</th><th>Records</th></tr>${
+    ev.sources.map(s => `<tr><td>${esc(s.catalog_id)}<br><code>${esc(s.endpoint)}</code>${Object.keys(s.params).length ? `<br><code>${esc(JSON.stringify(s.params))}</code>` : ""}</td>
+      <td class="origin ${esc(s.origin)}">${{api: "Connector API (live)", cache: "Cache of an API call", sample: "SAMPLE data"}[s.origin]}</td>
+      <td>${esc(fmtTime(s.fetched_at))}</td>
+      <td>${esc(s.records)}${s.total_available != null ? " of " + esc(s.total_available) : ""}${s.truncated ? " <strong>(partial)</strong>" : ""}</td></tr>`).join("")}</table></div>`);
+  if (ev.tool_calls.length) parts.push(`<div class="block"><h3>Agent steps</h3>${ev.tool_calls.map(t => `<div><code>${esc(t.tool)}(${esc(JSON.stringify(t.args))})</code></div>`).join("")}</div>`);
+  $("evidence").innerHTML = parts.join("") || `<p class="empty">This answer did not use any data.</p>`;
+}
+
+async function send(text) {
+  addMessage("user", text);
+  $("send").disabled = true;
+  const pending = addMessage("agent", "…");
+  try {
+    const res = await fetch("api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, session_id: sessionId }) });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.detail || res.statusText);
+    sessionId = body.session_id;
+    pending.innerHTML = renderText(body.answer);
+    renderEvidence(body.evidence);
+  } catch (err) {
+    pending.className = "msg error";
+    pending.textContent = "Error: " + err.message;
+  } finally {
+    $("send").disabled = false;
+  }
+}
+
+$("form").addEventListener("submit", (e) => { e.preventDefault(); const t = $("input").value.trim(); if (t) { $("input").value = ""; send(t); } });
+$("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit(); } });
+$("examples").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") send(e.target.textContent); });
+
+fetch("api/health").then(r => r.json()).then(h => {
+  $("mode").textContent = h.data_mode === "sample" ? "SAMPLE DATA (synthetic)" : "Live DS2 Connector data";
+  $("mode").className = "badge" + (h.data_mode === "sample" ? " sample" : "");
+  $("model").textContent = `${h.llm_provider} · ${h.llm_model}`;
+});
+</script>
+</body>
+</html>

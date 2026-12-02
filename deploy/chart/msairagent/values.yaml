@@ -1,0 +1,14 @@
+# values
+# Environment variables for the agent container (set at deployment time).
+# Never commit real tokens or API keys here: the hackathon repository is public.
+msairagentcomponent1:
+  config:
+    DATA_MODE: "connector"
+    LLM_PROVIDER: "anthropic"
+    LLM_MODEL: "claude-opus-5-5"
+    ANTHROPIC_API_KEY: ""
+    DS2_AIR_SENSORS_URL: ""
+    DS2_AIR_SENSORS_TOKEN: ""
+    DS2_AIR_MEASUREMENTS_URL: ""
+    DS2_AIR_MEASUREMENTS_TOKEN: ""
+    MEASUREMENTS_TIME_FILTER: "true"

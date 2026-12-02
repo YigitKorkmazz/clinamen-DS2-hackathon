@@ -1,0 +1,24 @@
+[project]
+name = "ds2-air-agent"
+version = "0.1.0"
+description = "DS2 hackathon agent: explains Murska Sobota air quality data pulled through the IDT Connector"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "pydantic-ai-slim[anthropic,openai]==2.78.0",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "httpx>=0.27",
+  "pydantic-settings>=2.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["tests"]
