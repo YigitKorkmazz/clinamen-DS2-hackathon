@@ -118,18 +118,27 @@ class ConnectorClient:
             total = page_total if page_total is not None else total
 
             if previous_page is not None and page_items == previous_page:
-                break  # endpoint ignores the page parameter
+                # The endpoint ignores the page parameter: we cannot read further.
+                truncated = total is None or len(items) < total
+                break
             items.extend(page_items)
             previous_page = page_items
 
-            if not paginated or len(page_items) < size:
+            if not paginated or not page_items:
                 break
-            if total is not None and len(items) >= total:
+            if total is not None:
+                if len(items) >= total:
+                    break
+                # The server may cap pageSize below what we asked for: keep going
+                # as long as it reports more records.
+            elif len(page_items) < size:
                 break
             if pages >= limit:
-                truncated = total is None or len(items) < total
+                truncated = True
                 break
             page += 1
+        if total is not None and len(items) < total and paginated and not truncated:
+            truncated = True  # an empty page arrived before the reported total
 
         return {
             "fetched_at": fetched_at.isoformat(),

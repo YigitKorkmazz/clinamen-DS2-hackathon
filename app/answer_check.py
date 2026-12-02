@@ -1,0 +1,340 @@
+"""Checks the model's final answer against the tool results before it is shown.
+
+The model writes free text, so it can still misread correct numbers. These
+checks are deliberately simple and language-independent where possible:
+
+1. Every number in the answer must come from a tool result or the question.
+   (Catches "average 0" when there is no data, and invented numbers.)
+2. Every pollutant the user asked about must have been passed to a tool.
+   (Catches answering a PM1 question with PM10 data.)
+3. If a comparison was incomplete, the answer must say so.
+4. The PM2.5 daily limit of 25 must be presented as a 2030 limit.
+
+A failed check makes the model rewrite its answer (see agent.py).
+"""
+
+import json
+import re
+import unicodedata
+from typing import Any
+
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart, UserPromptPart
+
+from app.repository import normalize_pollutant
+
+POLLUTANT_PATTERNS = {
+    "pm10": r"\bpm\s*10\b",
+    "pm25": r"\bpm\s*2\s*[.,]?\s*5\b|\bpm\s*₂[.,]₅",
+    "pm1": r"\bpm\s*1(?![0-9.,]|\s*[.,]\s*\d)",
+    "no2": r"\bno\s*2\b|\bno₂|nitrogen dioxide|azot dioksit|dusikov dioksid",
+    "o3": r"\bo\s*3\b|\bo₃|\bozone\b|\bozon",
+}
+# Pollutant names, units and the like contain digits that are not data.
+NOISE = re.compile(
+    r"\bpm\s*(?:10|2\s*[.,]\s*5|25|1)\b|pm\s*₂[.,]₅|\bno\s*2\b|\bno₂|\bo\s*3\b|\bo₃|µg\s*/\s*m\s*[³3]|\bm\s*[³3]\b|\bco2\b",
+    re.IGNORECASE,
+)
+DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+TIME = re.compile(r"\b\d{1,2}:\d{2}\b")
+NUMBER = re.compile(r"(?<![\w])\d+(?:[.,]\d+)*")
+LIST_MARKER = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
+
+# A sensor comparison = a comparing/superlative word + a sensor or place scope.
+COMPARE_WORDS = ("compar", "highest", "lowest", "worst", "best", "rank", "karsilastir", "en yuksek", "en dusuk",
+                 "en kotu", "en iyi", "siral", "primerj", "najvis", "najnizj")
+SCOPE_WORDS = ("sensor", "senzor", "where", "nerede", "kje")
+BACK_REFERENCE = r"(bu|bunun|this|that|which|it|to je|ta |kar)\b"
+# Strong claims of incompleteness (used to catch the opposite mistake).
+CLAIMS_INCOMPLETE = ("not complete", "incomplete", "fewer than 75", "eksik", "tam degil", "nepopoln")
+INCOMPLETE_WORDS = (
+    "incomplete", "not complete", "missing", "gap", "partial", "too few", "fewer",
+    "eksik", "tam degil", "kesinti", "kismi", "yetersiz", "nepopoln", "manjk",
+)
+
+
+def fold(text: str) -> str:
+    """Lowercase, strip accents; Turkish dotless ı -> i so 'karşılaştır' matches 'karsilastir'."""
+    text = text.replace("I", "i").replace("ı", "i").lower()
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+
+
+# ---- collecting what the answer may refer to ------------------------------------------
+
+
+def _strings_and_numbers(value: Any, strings: list[str], numbers: list[float]) -> None:
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, (int, float)):
+        numbers.append(float(value))
+    elif isinstance(value, str):
+        strings.append(value)
+    elif isinstance(value, dict):
+        for v in value.values():  # values only: keys like "pm10" are not data
+            _strings_and_numbers(v, strings, numbers)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            _strings_and_numbers(v, strings, numbers)
+
+
+def _numbers_in_text(text: str, numbers: list[float], dates: set[str]) -> None:
+    for m in DATE.finditer(text):
+        dates.add(m.group(0))
+        numbers.extend(float(g) for g in m.groups())
+    text = DATE.sub(" ", text)
+    for m in TIME.finditer(text):
+        hour = int(m.group(0).split(":")[0])
+        if hour:
+            numbers.append(float(hour))
+    text = NOISE.sub(" ", TIME.sub(" ", text))
+    for m in NUMBER.finditer(text):
+        numbers.extend(_readings(m.group(0)))
+
+
+def _readings(token: str) -> list[float]:
+    """'27,4' -> 27.4; '2.472' -> 2.472 or 2472 (thousands separator)."""
+    out = []
+    try:
+        out.append(float(token.replace(",", ".")) if token.count(",") + token.count(".") <= 1 else float("nan"))
+    except ValueError:
+        pass
+    if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", token):
+        out.append(float(re.sub(r"[.,]", "", token)))
+    return [x for x in out if x == x]
+
+
+class Grounding:
+    def __init__(self, messages: list[ModelMessage], extra_text: str = ""):
+        self.numbers: list[float] = []
+        self.dates: set[str] = set()
+        self.current_results: list[Any] = []
+        strings: list[str] = [extra_text]
+
+        last_prompt = max(
+            (i for i, m in enumerate(messages) if isinstance(m, ModelRequest) and any(isinstance(p, UserPromptPart) for p in m.parts)),
+            default=-1,
+        )
+        for i, message in enumerate(messages):
+            for part in getattr(message, "parts", []):
+                if isinstance(part, ToolReturnPart):
+                    content = part.content
+                    if isinstance(content, str):
+                        try:
+                            content = json.loads(content)
+                        except ValueError:
+                            pass
+                    _strings_and_numbers(content, strings, self.numbers)
+                    if i > last_prompt:
+                        self.current_results.append(content)
+                elif isinstance(part, UserPromptPart) and isinstance(part.content, str):
+                    strings.append(part.content)
+        for s in strings:
+            _numbers_in_text(s, self.numbers, self.dates)
+
+    def grounded(self, value: float) -> bool:
+        for a in self.numbers:
+            if abs(value - a) <= 0.051:
+                return True
+            if value.is_integer() and (round(a) == value or int(a) == value):
+                return True
+        return False
+
+
+# ---- the checks ------------------------------------------------------------------------------
+
+
+def _earlier_calls(messages: list[ModelMessage]) -> list[dict[str, Any]]:
+    """compare_sensors calls from earlier turns (a follow-up may refer to them)."""
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+
+    last_prompt = max(
+        (i for i, m in enumerate(messages) if isinstance(m, ModelRequest) and any(isinstance(p, UserPromptPart) for p in m.parts)),
+        default=-1,
+    )
+    return [
+        {"tool": part.tool_name}
+        for m in messages[:last_prompt]
+        if isinstance(m, ModelResponse)
+        for part in m.parts
+        if isinstance(part, ToolCallPart)
+    ]
+
+
+def _summaries(results: list[Any]) -> list[tuple[float, set[float], set[float]]]:
+    """(period average, daily limit values, day counts of those checks) per summary or ranking row."""
+    out = []
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        rows = [r["summary"]] if isinstance(r.get("summary"), dict) else []
+        rows += r.get("ranking_by_period_average", [])
+        for row in rows:
+            if isinstance(row, dict) and row.get("period_average") is not None:
+                daily = [c for c in row.get("limit_checks", []) if "days_above" in c and "highest_8h_average" not in c]
+                if daily:
+                    limits = {float(c["limit"]) for c in daily}
+                    counts = {float(c[k]) for c in daily for k in ("days_above", "days_evaluated")}
+                    out.append((float(row["period_average"]), limits, counts))
+    return out
+
+
+def _exceedances_now(results: list[Any]) -> set[int]:
+    counts = set()
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        rows = [r["summary"]] if isinstance(r.get("summary"), dict) else []
+        rows += r.get("ranking_by_period_average", [])
+        for row in rows:
+            for c in row.get("limit_checks", []) if isinstance(row, dict) else []:
+                n = c.get("days_above", c.get("hours_above", 0))
+                if c.get("in_force") == "now" and n:
+                    counts.add(int(n))
+    return counts
+
+
+def _looks_turkish(text: str) -> bool:
+    words = set(re.findall(r"\w+", text.lower()))
+    return bool(re.search(r"[ğışİĞŞ]", text)) or bool(words & {"ve", "bir", "mi", "ne", "hangi", "nerede", "peki", "ile", "arasında"})
+
+
+def requested_pollutants(question: str) -> set[str]:
+    q = fold(question)
+    return {key for key, pattern in POLLUTANT_PATTERNS.items() if re.search(pattern, q)}
+
+
+def used_pollutants(tool_calls: list[dict[str, Any]]) -> set[str]:
+    used = set()
+    for call in tool_calls:
+        p = call.get("args", {}).get("pollutant")
+        if p and normalize_pollutant(str(p)):
+            used.add(normalize_pollutant(str(p)))
+    return used
+
+
+def check_answer(
+    answer: str,
+    question: str,
+    messages: list[ModelMessage],
+    tool_calls: list[dict[str, Any]],
+    extra_text: str = "",
+) -> list[str]:
+    problems: list[str] = []
+    g = Grounding(messages, extra_text)
+    folded = fold(answer)
+
+    # 0. a tool call written as text instead of made
+    if re.search(r'"(name|parameters|arguments)"\s*:', answer) or re.search(r"\b(compare_sensors|summarize_air_quality|find_sensors)\b", answer):
+        problems.append("You wrote a tool call as text. Call the tool instead, then answer in plain words.")
+
+    # 1. numbers must come from the data or the question
+    text = LIST_MARKER.sub(" ", answer)
+    for m in DATE.finditer(text):
+        if m.group(0) not in g.dates:
+            problems.append(f"The date {m.group(0)} does not appear in the tool results or the question.")
+    text = NOISE.sub(" ", TIME.sub(" ", DATE.sub(" ", text)))
+    ungrounded = []
+    for m in NUMBER.finditer(text):
+        if not any(g.grounded(v) for v in _readings(m.group(0))):
+            ungrounded.append(m.group(0))
+    if ungrounded:
+        problems.append(
+            "These numbers do not appear in the tool results: " + ", ".join(dict.fromkeys(ungrounded))
+            + ". Use only numbers from the tool results. If there are no readings, say that there is no data;"
+            " never report 0 as an average."
+        )
+
+    # 2. answer the pollutant that was asked about
+    asked = requested_pollutants(question)
+    missing = asked - used_pollutants(tool_calls)
+    if missing:
+        problems.append(
+            "The user asked about " + ", ".join(sorted(missing)).upper().replace("PM25", "PM2.5")
+            + " but no tool was called for it. Call the tool with that pollutant. If it is not measured or has"
+            " no data, say so; do not answer with a different pollutant."
+        )
+
+    # 2a. a request to compare sensors needs the comparison tool
+    q = fold(question)
+    wants_comparison = any(w in q for w in COMPARE_WORDS) and any(w in q for w in SCOPE_WORDS)
+    if wants_comparison and not any(c.get("tool") == "compare_sensors" for c in tool_calls):
+        if not any(c.get("tool") == "compare_sensors" for c in _earlier_calls(messages)):
+            problems.append(
+                "The user wants sensors compared. Call compare_sensors (it compares all sensors when sensor_ids is"
+                " omitted); do not answer from a single sensor."
+            )
+
+    # 2b. dates the user gave must be the dates the tools used
+    asked_dates = sorted(set(DATE.findall(question)))
+    if asked_dates:
+        first, last = "-".join(asked_dates[0]), "-".join(asked_dates[-1])
+        used_dates = {str(call.get("args", {}).get(k, ""))[:10] for call in tool_calls for k in ("start_date", "end_date")}
+        if first not in used_dates or last not in used_dates:
+            problems.append(
+                f"The user asked about {first}" + (f" to {last}" if last != first else "")
+                + f". Call the tool again with start_date={first} and end_date={last}; do not use the default period."
+            )
+
+    # 3. incomplete comparisons must be mentioned
+    incomplete = any(isinstance(r, dict) and r.get("comparison_is_complete") is False for r in g.current_results)
+    if incomplete and not any(word in folded for word in INCOMPLETE_WORDS):
+        problems.append("The comparison is not complete (some sensors have too few readings). Say this in the answer.")
+
+    # 3b. a listed ranking must keep the computed order
+    for r in g.current_results:
+        if not isinstance(r, dict) or not r.get("ranking_by_period_average"):
+            continue
+        order = [row.get("sensor_name") or row.get("sensor_id") for row in r["ranking_by_period_average"]]
+        found = sorted((answer.find(n), n) for n in order if n and answer.find(n) >= 0)
+        mentioned = [n for _, n in found]
+        if len(mentioned) >= 3 and mentioned != [n for n in order if n in mentioned]:
+            problems.append(
+                "The sensors are listed in the wrong order. The ranking by period average is: "
+                + "; ".join(f"{i}. {n}" for i, n in enumerate(order, 1)) + ". Keep this order."
+            )
+
+    # 3c. ...and a complete comparison must not be called incomplete
+    rankings = [r for r in g.current_results if isinstance(r, dict) and "comparison_is_complete" in r]
+    if rankings and all(r["comparison_is_complete"] for r in rankings) and any(w in folded for w in CLAIMS_INCOMPLETE):
+        problems.append("This comparison IS complete: every sensor has enough readings. Do not say it is incomplete.")
+
+    summaries = _summaries(g.current_results)
+
+    # 3d. a period average is never compared with a daily limit
+    sentences = [x.strip() for x in re.split(r"(?<!\d)[.!?](?!\d)|\n", answer) if x.strip()]
+    nums = [{v for m in NUMBER.finditer(NOISE.sub(" ", x)) for v in _readings(m.group(0))} for x in sentences]
+    for avg, day_limits, day_counts in summaries:
+        for i, numbers in enumerate(nums):
+            if not any(abs(n - avg) <= 0.051 for n in numbers):
+                continue
+            # same sentence, or the next one refers back to it ("This is above the 50 daily limit")
+            nxt = nums[i + 1] if i + 1 < len(nums) and re.match(BACK_REFERENCE, fold(sentences[i + 1])) else set()
+            hit = (numbers | nxt) & day_limits
+            # "average 27.5; above 50 on 0 of 5 days" reports the daily check: fine
+            if hit and not (numbers | nxt) & day_counts:
+                problems.append(
+                    f"You put the period average ({avg}) next to a daily limit ({', '.join(f'{x:g}' for x in sorted(hit))})."
+                    " A period average is not compared with a daily limit; only the daily checks say whether the"
+                    " limit was exceeded. Use separate sentences and follow the facts."
+                )
+                break
+
+    # 3e. exceedances of a limit in force now must be reported
+    counts = _exceedances_now(g.current_results)
+    if counts and not any(re.search(rf"(?<![\d.,]){c}(?![\d.,]*\d)", text) for c in counts):
+        problems.append(
+            "The facts say the limit in force now was exceeded ("
+            + ", ".join(str(c) for c in sorted(counts)) + " days/hours). Say how many, and do not call the air quality good."
+        )
+
+    # 3f. answer in the language of the question (Turkish is the one we can spot reliably)
+    if _looks_turkish(question) and len(answer) > 40 and not _looks_turkish(answer):
+        problems.append("The question is in Turkish. Write the whole answer in Turkish.")
+
+    # 4. the PM2.5 daily limit of 25 is a 2030 limit
+    daily = any(w in folded for w in ("daily", "gunluk", "dnevn", "24"))
+    if "pm25" in used_pollutants(tool_calls) and daily and re.search(r"(?<![\d.,])25(?![\d.,]*\d)", text) and "2030" not in answer:
+        problems.append(
+            "For PM2.5 the 25 µg/m³ daily limit only applies from 2030; no daily PM2.5 limit is in force now."
+            " Say that explicitly."
+        )
+    return problems

@@ -22,7 +22,20 @@ def load_limits(knowledge_dir: Path) -> dict[str, Any]:
 
 
 def series_for(rows: list[Measurement], sensor_id: str, pollutant: str) -> list[tuple[datetime, float | None]]:
-    return sorted(((m.time, m.values.get(pollutant)) for m in rows if m.sensor_id == sensor_id), key=lambda p: p[0])
+    """Hourly series for one sensor: readings are averaged per clock hour, so
+    15-minute (or irregular) data counts hours, not records. Hours where every
+    reading is empty stay in the series as None."""
+    buckets: dict[datetime, list[float]] = defaultdict(list)
+    seen: set[datetime] = set()
+    for m in rows:
+        if m.sensor_id != sensor_id:
+            continue
+        hour = m.time.replace(minute=0, second=0, microsecond=0)
+        seen.add(hour)
+        v = m.values.get(pollutant)
+        if v is not None:
+            buckets[hour].append(v)
+    return [(h, mean(buckets[h]) if buckets[h] else None) for h in sorted(seen)]
 
 
 def fmt_time(t: datetime) -> str:
@@ -61,64 +74,102 @@ def summarize(
     end: datetime,
     limits: dict[str, Any],
 ) -> dict[str, Any]:
+    """Summary of one hourly series. Field names say exactly what each number is
+    (period average vs. hourly value vs. daily check) so it cannot be mistaken."""
     info = limits["pollutants"][pollutant]
-    expected_hours = max(1, math.ceil((end - start).total_seconds() / 3600))
-    valid = [(t, v) for t, v in series if v is not None]
+    days = max(1, round((end - start).total_seconds() / 86400))
     out: dict[str, Any] = {
         "pollutant": info["name"],
         "unit": info["unit"],
-        "period": {"start": fmt_time(start), "end": fmt_time(end)},
-        "hours_expected": expected_hours,
-        "hours_with_reading": len(valid),
-        "completeness_percent": round(100 * min(1.0, len(valid) / expected_hours)),
+        "period": {"start": fmt_time(start), "end": fmt_time(end), "days": days},
     }
+    valid = [(t, v) for t, v in series if v is not None]
     if not valid:
-        out["note"] = "No readings for this pollutant in this period."
+        # No numbers at all here: nothing for the model to turn into "average 0".
+        out["status"] = "no_data"
+        out["message"] = f"There are no {info['name']} readings in this period."
         return out
 
+    expected_hours = max(1, math.ceil((end - start).total_seconds() / 3600))
     lo = min(valid, key=lambda p: p[1])
     hi = max(valid, key=lambda p: p[1])
     out.update(
         {
-            "average": r1(mean(v for _, v in valid)),
-            "lowest": {"value": r1(lo[1]), "time": fmt_time(lo[0])},
-            "highest": {"value": r1(hi[1]), "time": fmt_time(hi[0])},
-            "latest": {"value": r1(valid[-1][1]), "time": fmt_time(valid[-1][0])},
+            "status": "ok",
+            "hours_expected": expected_hours,
+            "hours_with_reading": len(valid),
+            "completeness_percent": round(100 * min(1.0, len(valid) / expected_hours)),
+            "period_average": r1(mean(v for _, v in valid)),
+            "lowest_hourly": {"value": r1(lo[1]), "time": fmt_time(lo[0])},
+            "highest_hourly": {"value": r1(hi[1]), "time": fmt_time(hi[0])},
+            "latest_hourly": {"value": r1(valid[-1][1]), "time": fmt_time(valid[-1][0])},
         }
     )
 
     daily = daily_means(series)
-    incomplete_days = [d.isoformat() for d, (m, _) in daily.items() if m is None]
-    check = info.get("check")
-    if check:
-        out["limit_check"] = {"rule": check["label"]}
+    complete_days = {d: m for d, (m, _) in daily.items() if m is not None}
+    checks = []
+    for check in info.get("checks", []):
+        result: dict[str, Any] = {"rule": check["label"], "in_force": check["in_force"], "limit": check["value"]}
         if check["averaging"] == "day":
-            days = {d: m for d, (m, _) in daily.items() if m is not None}
-            over = sorted(d.isoformat() for d, m in days.items() if m > check["value"])
-            out["limit_check"].update(
-                {
-                    "days_evaluated": len(days),
-                    "days_over_limit": len(over),
-                    "dates_over_limit": over[:10],
-                    "highest_daily_average": r1(max(days.values())) if days else None,
-                }
-            )
+            over = sorted(d.isoformat() for d, m in complete_days.items() if m > check["value"])
+            result.update({"days_evaluated": len(complete_days), "days_above": len(over), "dates_above": over[:10]})
+            if complete_days:
+                result["highest_daily_average"] = r1(max(complete_days.values()))
         elif check["averaging"] == "hour":
             over = [t for t, v in valid if v > check["value"]]
-            out["limit_check"].update({"hours_evaluated": len(valid), "hours_over_limit": len(over)})
+            result.update({"hours_evaluated": len(valid), "hours_above": len(over)})
         elif check["averaging"] == "8h":
             maxima = max_daily_8h_means(series)
             over = sorted(d.isoformat() for d, m in maxima.items() if m > check["value"])
-            out["limit_check"].update(
-                {
-                    "days_evaluated": len(maxima),
-                    "days_over_target": len(over),
-                    "highest_8h_average": r1(max(maxima.values())) if maxima else None,
-                }
-            )
-    if incomplete_days:
-        out["incomplete_days"] = incomplete_days[:10]
+            result.update({"days_evaluated": len(maxima), "days_above": len(over), "dates_above": over[:10]})
+            if maxima:
+                result["highest_8h_average"] = r1(max(maxima.values()))
+        checks.append(result)
+    out["limit_checks"] = checks
+    if info.get("no_daily_limit_now"):
+        out["no_daily_limit_now"] = info["no_daily_limit_now"]
+    if not checks:
+        out["no_limit"] = f"There is no EU limit value for {info['name']}."
+    incomplete = [d.isoformat() for d, (m, _) in daily.items() if m is None]
+    if incomplete:
+        out["days_with_too_few_readings"] = incomplete[:10]
     return out
+
+
+def summary_facts(sensor_name: str, s: dict[str, Any]) -> list[str]:
+    """Plain-language statements written by code from a summary; the model may
+    rephrase them but should not need to compute or interpret anything."""
+    p, unit, name = s["period"], s["unit"], s["pollutant"]
+    span = f"{p['start']} to {p['end']} ({p['days']} days)"
+    if s["status"] == "no_data":
+        return [f"{sensor_name}: there are no {name} readings from {span}, so no average can be given."]
+    facts = [
+        f"{sensor_name}, {name}, {span}: readings in {s['hours_with_reading']} of {s['hours_expected']} hours "
+        f"({s['completeness_percent']}%).",
+        f"Average over the whole period: {s['period_average']} {unit}. This is a period average and is not "
+        "compared with daily or annual limits.",
+        f"Highest single hourly value: {s['highest_hourly']['value']} {unit} at {s['highest_hourly']['time']}.",
+    ]
+    for c in s.get("limit_checks", []):
+        if "hours_above" in c:
+            facts.append(f"{c['rule']}: {c['hours_above']} of {c['hours_evaluated']} hours were above {c['limit']} {unit}.")
+        elif c["days_evaluated"] == 0:
+            facts.append(f"{c['rule']}: no day had enough readings to check.")
+        else:
+            what = "highest 8-hour average" if "highest_8h_average" in c else "daily average"
+            dates = f" ({', '.join(c['dates_above'])})" if c["days_above"] else ""
+            facts.append(
+                f"{c['rule']}: the {what} was above {c['limit']} {unit} on {c['days_above']} of "
+                f"{c['days_evaluated']} days{dates}."
+            )
+    if s.get("no_daily_limit_now"):
+        facts.append(s["no_daily_limit_now"])
+    if s.get("no_limit"):
+        facts.append(s["no_limit"])
+    if s.get("days_with_too_few_readings"):
+        facts.append("Days with too few readings to judge: " + ", ".join(s["days_with_too_few_readings"]) + ".")
+    return facts
 
 
 def chart_points(
@@ -132,21 +183,22 @@ def chart_points(
 def rank(summaries: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
     """Rank sensors by period average. Only call the comparison complete when
     every sensor has enough readings."""
-    with_data = [(sid, s) for sid, s in summaries if s.get("average") is not None]
-    ordered = sorted(with_data, key=lambda p: p[1]["average"], reverse=True)
-    weak = [sid for sid, s in summaries if s.get("completeness_percent", 0) < COMPARABLE_COMPLETENESS * 100]
+    with_data = [(sid, s) for sid, s in summaries if s["status"] == "ok"]
+    ordered = sorted(with_data, key=lambda p: p[1]["period_average"], reverse=True)
+    weak = [sid for sid, s in with_data if s["completeness_percent"] < COMPARABLE_COMPLETENESS * 100]
+    without = [sid for sid, s in summaries if s["status"] != "ok"]
     return {
-        "ranking_by_average": [
+        "ranking_by_period_average": [
             {
                 "sensor_id": sid,
-                "average": s["average"],
-                "highest": s["highest"],
+                "period_average": s["period_average"],
+                "highest_hourly": s["highest_hourly"],
                 "completeness_percent": s["completeness_percent"],
-                **({"limit_check": s["limit_check"]} if "limit_check" in s else {}),
+                "limit_checks": s.get("limit_checks", []),
             }
             for sid, s in ordered
         ],
-        "sensors_without_data": [sid for sid, s in summaries if s.get("average") is None],
-        "comparison_is_complete": not weak,
+        "sensors_without_data": without,
+        "comparison_is_complete": not weak and not without,
         "sensors_with_low_completeness": weak,
     }

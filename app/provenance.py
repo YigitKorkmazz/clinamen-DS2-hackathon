@@ -46,6 +46,8 @@ class Evidence(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     charts: list[ChartSpec] = Field(default_factory=list)
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    key_facts: list[str] = Field(default_factory=list)  # sentences written by code from the computed results
+    answer_checks: list[str] = Field(default_factory=list)  # problems the answer validator caught and had corrected
 
     def add_source(self, record: SourceRecord) -> None:
         key = (record.dataset, record.endpoint, tuple(sorted(record.params.items())), record.origin)

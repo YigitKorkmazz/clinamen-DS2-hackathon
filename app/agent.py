@@ -1,12 +1,14 @@
 """One Pydantic AI agent with three tools. The model picks tools and explains
-results; numbers, sources and timestamps come from the tools (see tools.py)."""
+results; numbers, sources and timestamps come from the tools (see tools.py),
+and the final answer is checked against the tool results (answer_check.py)."""
 
 from dataclasses import dataclass
 
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
+from app.answer_check import check_answer
 from app.config import Settings
 from app.tools import AirQualityTools
 
@@ -18,18 +20,25 @@ How to work:
 - Always get numbers from the tools. Never invent, estimate or recalculate numbers yourself.
 - Use find_sensors to see which sensors exist and where they are. Use summarize_air_quality for
   one sensor and compare_sensors to compare several sensors.
-- Pollutant codes are pm10, pm25, no2 and o3. If the user does not say which pollutant, use pm10
-  and say that you chose it.
-- Dates are YYYY-MM-DD. Leave dates out to use the most recent week that has data. The data can
-  be older than today, so speak about "the most recent data", not "today", unless the dates say so.
+- Pollutant codes are pm10, pm25, no2, o3 and pm1. Always use the pollutant the user asked about.
+  If it is not measured or has no data, say so; never answer with a different pollutant.
+  Only if the user names no pollutant, use pm10 and say that you chose it.
+- Periods: for "the most recent week", "last week", "the week before" etc. use weeks_before_latest
+  (0 = the most recent 7 days with data, 1 = the 7 days before that, ...). Never work out dates
+  yourself. Use start_date/end_date (YYYY-MM-DD) only when the user gives dates.
+- The data can be older than today: say "the most recent data", not "today".
 - If a tool returns an error, fix the arguments and try again, or explain the problem.
 - If the question is unclear (which place, which period), ask one short question instead of guessing.
 
 How to answer:
-- Answer in the language of the user's question.
-- Start with the direct answer in one or two sentences, then explain what the numbers mean
-  for health, comparing them with the limit values the tools return. Keep it short.
-- Mention data gaps or incomplete comparisons the tools report. Do not hide them.
+- Each tool result contains "facts": sentences written by the system from the computed data.
+  Base your answer on them and keep their meaning exactly: which value is a period average,
+  which is a single hourly value, which limit is in force now and which only from 2030.
+- A period average is never compared with a daily limit; only the daily checks in the facts are.
+- If there are no readings, say there is no data. Never call a missing value 0.
+- Mention data gaps or incomplete comparisons. Do not hide them.
+- Answer in the language of the user's question. Start with the direct answer in one or two
+  sentences, then explain what it means for health. Keep it short.
 - Do not list URLs, endpoints or fetch times: the app shows the data sources next to your answer.
 """
 
@@ -37,9 +46,11 @@ How to answer:
 @dataclass
 class AgentDeps:
     tools: AirQualityTools
+    sensor_context: str = ""
 
 
-agent = Agent(deps_type=AgentDeps, output_type=str, instructions=INSTRUCTIONS, retries=2)
+# retries=3: small local models often need a few attempts at valid tool arguments.
+agent = Agent(deps_type=AgentDeps, output_type=str, instructions=INSTRUCTIONS, retries=3)
 
 
 @agent.instructions
@@ -53,7 +64,20 @@ def data_context(ctx: RunContext[AgentDeps]) -> str:
         f"- {s.id}: {s.name} (area: {s.area or 'unknown'}; measures: {', '.join(s.pollutants) or 'unknown'})"
         for s in sensors
     ]
-    return "Available air quality sensors:\n" + "\n".join(lines)
+    ctx.deps.sensor_context = "\n".join(lines)
+    return "Available air quality sensors:\n" + ctx.deps.sensor_context
+
+
+@agent.output_validator
+def validate_answer(ctx: RunContext[AgentDeps], output: str) -> str:
+    """Reject answers whose numbers, pollutant or caveats don't match the tool results."""
+    question = ctx.prompt if isinstance(ctx.prompt, str) else ""
+    evidence = ctx.deps.tools.evidence
+    problems = check_answer(output, question, ctx.messages, evidence.tool_calls, ctx.deps.sensor_context)
+    if problems:
+        evidence.answer_checks.extend(p for p in problems if p not in evidence.answer_checks)
+        raise ModelRetry("Rewrite your answer. Problems found:\n- " + "\n- ".join(problems))
+    return output
 
 
 @agent.tool
@@ -61,7 +85,7 @@ def find_sensors(ctx: RunContext[AgentDeps], pollutant: str | None = None, place
     """List air quality sensors, optionally only those measuring a pollutant or matching a place.
 
     Args:
-        pollutant: Optional pollutant code: pm10, pm25, no2 or o3.
+        pollutant: Optional pollutant code: pm10, pm25, no2, o3 or pm1.
         place: Optional part of a sensor name or area, for example "Rakičan" or "centre".
     """
     return ctx.deps.tools.find_sensors(pollutant, place)
@@ -72,18 +96,20 @@ def summarize_air_quality(
     ctx: RunContext[AgentDeps],
     sensor_id: str,
     pollutant: str,
+    weeks_before_latest: int | str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> dict:
-    """Summarize one sensor's readings for one pollutant: average, highest, latest and limit checks.
+    """Summarize one sensor's readings for one pollutant over a period, with limit checks.
 
     Args:
-        sensor_id: The sensor id from find_sensors, for example "5401".
-        pollutant: Pollutant code: pm10, pm25, no2 or o3.
-        start_date: Optional first day, YYYY-MM-DD. Omit for the most recent week with data.
-        end_date: Optional last day, YYYY-MM-DD.
+        sensor_id: The sensor id, for example "5401".
+        pollutant: Pollutant code: pm10, pm25, no2, o3 or pm1.
+        weeks_before_latest: 0 = the most recent 7 days with data (the default), 1 = the 7 days before that, and so on.
+        start_date: Only when the user gives dates: first day, YYYY-MM-DD.
+        end_date: Only when the user gives dates: last day, YYYY-MM-DD.
     """
-    return ctx.deps.tools.summarize_air_quality(sensor_id, pollutant, start_date, end_date)
+    return ctx.deps.tools.summarize_air_quality(sensor_id, pollutant, start_date, end_date, weeks_before_latest)
 
 
 @agent.tool
@@ -91,18 +117,20 @@ def compare_sensors(
     ctx: RunContext[AgentDeps],
     pollutant: str,
     sensor_ids: list[str] | str | None = None,
+    weeks_before_latest: int | str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> dict:
-    """Compare sensors for one pollutant over the same period and rank them by average.
+    """Compare sensors for one pollutant over the same period and rank them by period average.
 
     Args:
-        pollutant: Pollutant code: pm10, pm25, no2 or o3.
+        pollutant: Pollutant code: pm10, pm25, no2, o3 or pm1.
         sensor_ids: Optional list of sensor ids. Omit to compare all sensors that measure the pollutant.
-        start_date: Optional first day, YYYY-MM-DD. Omit for the most recent week with data.
-        end_date: Optional last day, YYYY-MM-DD.
+        weeks_before_latest: 0 = the most recent 7 days with data (the default), 1 = the 7 days before that, and so on.
+        start_date: Only when the user gives dates: first day, YYYY-MM-DD.
+        end_date: Only when the user gives dates: last day, YYYY-MM-DD.
     """
-    return ctx.deps.tools.compare_sensors(pollutant, sensor_ids, start_date, end_date)
+    return ctx.deps.tools.compare_sensors(pollutant, sensor_ids, start_date, end_date, weeks_before_latest)
 
 
 def build_model(settings: Settings) -> tuple[Model, ModelSettings]:

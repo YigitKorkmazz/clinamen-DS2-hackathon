@@ -68,12 +68,15 @@
       else if (t.error) body = `<p>${esc(t.error)}</p>`;
       else body = renderText(t.a);
       const ev = t.evidence;
+      // Data notes are written by the code that fetched the data, not by the model.
+      const notes = ev && !t.pending && ev.warnings.length
+        ? `<ul class="answer-notes" aria-label="Data notes">${ev.warnings.map((w) => `<li>${icon.alert}<span>${esc(w)}</span></li>`).join("")}</ul>` : "";
       const tools = ev && !t.pending ? `
         <div class="answer-tools">
           <button class="chip" type="button" data-turn="${i}" aria-pressed="${i === selected}">${icon.layers}Sources · ${ev.sources.length}</button>
-          ${ev.warnings.length ? `<span class="chip warn-chip">${icon.alert}${ev.warnings.length} data note${ev.warnings.length > 1 ? "s" : ""}</span>` : ""}
+          ${t.fallback ? `<span class="chip warn-chip">Computed facts shown</span>` : ""}
         </div>` : "";
-      return user + `<li class="msg agent${t.error ? " error" : ""}"><div class="avatar" aria-hidden="true">${icon.swerve}</div><div class="answer">${body}${tools}</div></li>`;
+      return user + `<li class="msg agent${t.error ? " error" : ""}"><div class="avatar" aria-hidden="true">${icon.swerve}</div><div class="answer">${body}${notes}${tools}</div></li>`;
     }).join("");
     const scroller = $("scroller");
     scroller.scrollTop = turns.length ? scroller.scrollHeight : 0;
@@ -134,6 +137,7 @@
     const parts = [];
     if (ev.warnings.length) parts.push(`<div class="ev-block">${ev.warnings.map((w) => `<div class="note">${icon.alert}<span>${esc(w)}</span></div>`).join("")}</div>`);
     ev.charts.forEach((c) => parts.push(`<div class="ev-block"><h3>${esc(c.title)} <small>${esc(c.unit)}</small></h3><div class="chart-card">${chartSVG(c)}</div></div>`));
+    if (ev.key_facts && ev.key_facts.length) parts.push(`<div class="ev-block"><h3>Computed facts</h3><ul class="facts">${ev.key_facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
     if (ev.periods.length) parts.push(`<div class="ev-block"><h3>Period</h3>${ev.periods.map((p) => `<div class="period">${esc(p.start)} → ${esc(p.end)}</div>`).join("")}</div>`);
     if (ev.sensors.length) parts.push(`<div class="ev-block"><h3>Sensors</h3><table class="ev-table"><tr><th>ID</th><th>Name</th><th>Area</th></tr>${
       ev.sensors.map((s) => `<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${esc(s.area)}</td></tr>`).join("")}</table></div>`);
@@ -142,6 +146,7 @@
         <td>${esc(s.catalog_id)}<br><code>${esc(s.endpoint)}</code>${Object.keys(s.params).length ? `<br><code>${esc(JSON.stringify(s.params))}</code>` : ""}<br><code>fetched ${esc(fmtTime(s.fetched_at))}</code></td>
         <td><span class="origin ${esc(s.origin)}">${ORIGIN[s.origin] || esc(s.origin)}</span></td>
         <td>${esc(s.records)}${s.total_available != null ? " of " + esc(s.total_available) : ""}${s.truncated ? "<br><strong>partial</strong>" : ""}</td></tr>`).join("")}</table></div>`);
+    if (ev.answer_checks && ev.answer_checks.length) parts.push(`<div class="ev-block"><h3>Answer checks</h3><p class="fine">The first draft of this answer failed these checks and was rewritten:</p><ul class="facts">${ev.answer_checks.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
     if (ev.tool_calls.length) parts.push(`<div class="ev-block steps"><h3>Agent steps</h3>${ev.tool_calls.map((t) => `<code>${esc(t.tool)}(${esc(JSON.stringify(t.args))})</code>`).join("")}</div>`);
     $("evidence").innerHTML = parts.join("") || `<div class="evidence-empty"><p>This answer did not use any data.</p></div>`;
   }
@@ -183,7 +188,7 @@
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.detail || `The server answered ${res.status}.`);
       chat.sessionId = body.session_id;
-      turn.a = body.answer; turn.evidence = body.evidence;
+      turn.a = body.answer; turn.evidence = body.evidence; turn.fallback = !!(body.meta && body.meta.fallback);
       selected = chat.turns.length - 1;
     } catch (err) {
       turn.error = `Something went wrong: ${err.message} You can ask again.`;
@@ -197,21 +202,24 @@
   // ---- drawers (narrow screens) ---------------------------------------------------------
   // Wide screens: the sources panel is a column that collapses (open by default).
   // Narrower screens: it is a drawer over the chat.
+  // The chat-history sidebar works the same way below 820px.
   const drawerMode = matchMedia("(max-width: 1200px)");
+  const sidebarDrawerMode = matchMedia("(max-width: 820px)");
 
   function setDrawer(name, open) {
     app.classList.toggle(name + "-open", open);
     $("scrim").hidden = !(app.classList.contains("sidebar-open") || app.classList.contains("evidence-open"));
-    syncSourcesButton();
   }
   function closeDrawers() { setDrawer("sidebar", false); setDrawer("evidence", false); }
 
-  const evidenceVisible = () =>
-    drawerMode.matches ? app.classList.contains("evidence-open") : !app.classList.contains("evidence-collapsed");
-  function syncSourcesButton() { $("toggleEvidence").setAttribute("aria-expanded", String(evidenceVisible())); }
   function showEvidence(open) {
     if (drawerMode.matches) setDrawer("evidence", open);
-    else { app.classList.toggle("evidence-collapsed", !open); syncSourcesButton(); }
+    else app.classList.toggle("evidence-collapsed", !open);
+  }
+  function showSidebar(open) {
+    if (sidebarDrawerMode.matches) setDrawer("sidebar", open);
+    else app.classList.toggle("sidebar-collapsed", !open);
+    (open ? $("closeSidebar") : $("openSidebar")).focus({ preventScroll: true });
   }
 
   // ---- events -------------------------------------------------------------------------------
@@ -240,13 +248,11 @@
     renderChat(); renderEvidence();
     showEvidence(true);
   });
-  $("openSidebar").addEventListener("click", () => setDrawer("sidebar", true));
-  $("toggleEvidence").addEventListener("click", () => showEvidence(!evidenceVisible()));
+  $("openSidebar").addEventListener("click", () => showSidebar(true));
+  $("closeSidebar").addEventListener("click", () => showSidebar(false));
   $("closeEvidence").addEventListener("click", () => showEvidence(false));
-  drawerMode.addEventListener("change", syncSourcesButton);
   $("scrim").addEventListener("click", closeDrawers);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawers(); });
 
   render();
-  syncSourcesButton();
 })();

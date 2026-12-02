@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UsageLimitExceeded
+from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.usage import UsageLimits
 
@@ -92,7 +92,7 @@ async def chat(req: ChatRequest) -> dict:
     sessions: dict[str, list[ModelMessage]] = app.state.sessions
     session_id = req.session_id or uuid.uuid4().hex
     evidence = Evidence()
-    deps = AgentDeps(tools=AirQualityTools(app.state.repo, s, evidence))
+    deps = AgentDeps(tools=AirQualityTools(app.state.repo, s, evidence, question=req.message))
     try:
         result = await agent.run(
             req.message,
@@ -102,8 +102,19 @@ async def chat(req: ChatRequest) -> dict:
             message_history=sessions.get(session_id),
             usage_limits=UsageLimits(request_limit=10),
         )
-    except UsageLimitExceeded:
-        raise HTTPException(502, detail="The agent needed too many steps for this question. Try a more specific question.")
+    except (UsageLimitExceeded, UnexpectedModelBehavior) as exc:
+        # The model could not produce an answer that passes the checks. If the
+        # tools computed something, show those code-written facts instead.
+        log.warning("agent gave up: %s", exc)
+        if not evidence.key_facts:
+            raise HTTPException(502, detail="The agent could not answer this reliably. Try a more specific question.")
+        return {
+            "session_id": session_id,
+            "answer": "I could not phrase a reliable answer, so here are the results computed from the data:\n"
+            + "\n".join(f"- {f}" for f in evidence.key_facts),
+            "evidence": evidence.model_dump(mode="json"),
+            "meta": {"data_mode": s.data_mode, "llm_provider": s.llm_provider, "llm_model": s.llm_model, "fallback": True},
+        }
     except ModelAPIError as exc:
         log.exception("model error")
         raise HTTPException(502, detail=f"The language model could not be reached ({type(exc).__name__}).")

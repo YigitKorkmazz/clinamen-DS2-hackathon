@@ -152,23 +152,28 @@ class AirQualityRepository:
                 rows.append(m)
         return rows, result.source
 
-    def latest_time(self) -> tuple[datetime | None, SourceRecord | None]:
-        """Newest measurement timestamp. The data may be historical, so 'latest'
-        means latest in the dataset, not now. Reads the first and last record
-        (cheap: pageSize=1) assuming the endpoint is ordered by time."""
+    def time_range(self) -> tuple[datetime | None, datetime | None, SourceRecord | None]:
+        """First and newest measurement timestamps. The data may be historical, so
+        'latest' means latest in the dataset, not now. Reads the first and last
+        record (cheap: pageSize=1), assuming the endpoint is ordered by time."""
         head = self.client.fetch("air_measurements", all_pages=False, page_size=1)
-        times = [t for t in (normalize_measurement(r) for r in head.items) if t]
+        records = [m for m in (normalize_measurement(r) for r in head.items) if m]
         total = head.source.total_available
         source = head.source
         if total and total > 1:
             tail = self.client.fetch("air_measurements", all_pages=False, page_size=1, start_page=total)
-            times += [t for t in (normalize_measurement(r) for r in tail.items) if t]
+            records += [m for m in (normalize_measurement(r) for r in tail.items) if m]
             source = tail.source
         # A deliberate one-record probe, not a partial read.
-        source = source.model_copy(update={"truncated": False, "params": {"probe": "latest timestamp"}})
-        if not times:
-            return None, source
-        return max(m.time for m in times), source
+        source = source.model_copy(update={"truncated": False, "params": {"probe": "first/latest timestamp"}})
+        if not records:
+            return None, None, source
+        times = [m.time for m in records]
+        return min(times), max(times), source
+
+    def latest_time(self) -> tuple[datetime | None, SourceRecord | None]:
+        _, latest, source = self.time_range()
+        return latest, source
 
     def default_window(self) -> tuple[datetime, datetime, SourceRecord | None]:
         """The last N calendar days up to the newest reading (inclusive of its hour)."""

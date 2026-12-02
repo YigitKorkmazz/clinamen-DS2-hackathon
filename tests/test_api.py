@@ -14,8 +14,17 @@ def scripted(messages, info):
     returns = [p for m in messages for p in getattr(m, "parts", []) if isinstance(p, ToolReturnPart)]
     if not returns:
         return ModelResponse(parts=[ToolCallPart("compare_sensors", {"pollutant": "pm10"})])
-    ranking = returns[-1].content["ranking_by_average"]
-    return ModelResponse(parts=[TextPart(f"Highest average: {ranking[0]['sensor_name']} ({ranking[0]['average']}).")])
+    ranking = returns[-1].content["ranking_by_period_average"]
+    return ModelResponse(parts=[TextPart(
+        f"Highest average: {ranking[0]['sensor_name']} ({ranking[0]['period_average']}); the comparison is incomplete."
+    )])
+
+
+def inventing(messages, info):
+    returns = [p for m in messages for p in getattr(m, "parts", []) if isinstance(p, ToolReturnPart)]
+    if not returns:
+        return ModelResponse(parts=[ToolCallPart("compare_sensors", {"pollutant": "pm10"})])
+    return ModelResponse(parts=[TextPart("The average was 999 µg/m³, the comparison is incomplete.")])
 
 
 @pytest.fixture
@@ -52,3 +61,11 @@ def test_chat_returns_answer_with_code_recorded_evidence(client):
 
 def test_index_page(client):
     assert "Data behind the answer" in client.get("/").text
+
+
+def test_invented_numbers_are_rejected_and_code_facts_shown(client):
+    client.app.state.model = FunctionModel(inventing)
+    body = client.post("/api/chat", json={"message": "Which sensor had the highest PM10?"}).json()
+    assert body["meta"]["fallback"] is True
+    assert "999" not in body["answer"] and "Ranking by period average" in body["answer"]
+    assert any("999" in c for c in body["evidence"]["answer_checks"])
