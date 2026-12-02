@@ -5,12 +5,15 @@
 
 import logging
 import uuid
-from contextlib import asynccontextmanager
+import asyncio
+import json
+from collections.abc import Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
@@ -172,6 +175,63 @@ def _scope() -> DataScope | None:
 
 @app.post("/api/chat")
 async def chat(req: ChatRequest) -> dict:
+    return await _chat(req)
+
+
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatRequest) -> StreamingResponse:
+    """NDJSON: real progress events followed by exactly one result or error.
+
+    Keep /api/chat's JSON contract for scripts. This route runs the same logic;
+    tool callbacks can originate in worker threads, so marshal them onto the loop.
+    """
+    req = req.model_copy(update={"session_id": req.session_id or uuid.uuid4().hex})
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[dict] = asyncio.Queue()
+
+    def emit(event: dict) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, event)
+
+    async def run() -> None:
+        session = _session(req.session_id)
+        previous_pending = session.pending
+        try:
+            result = await _chat(req, emit)
+            emit({"type": "result", "data": result})
+        except asyncio.CancelledError:
+            session.pending = session.pending or previous_pending
+            raise
+        except HTTPException as exc:
+            emit({"type": "error", "status": exc.status_code, "detail": exc.detail})
+        except Exception:
+            session.pending = session.pending or previous_pending
+            log.exception("streamed chat failed")
+            emit({"type": "error", "status": 500, "detail": "The request failed. Please try again."})
+
+    async def events():
+        task = asyncio.create_task(run())
+        try:
+            yield json.dumps({"type": "session", "session_id": req.session_id}) + "\n"
+            while True:
+                event = await queue.get()
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+                if event["type"] in {"result", "error"}:
+                    break
+        finally:
+            if not task.done():
+                task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    return StreamingResponse(events(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None) -> dict:
+    def step(id: str, label: str, state: str = "running") -> None:
+        if progress:
+            progress({"type": "step", "id": id, "label": label, "state": state})
+
     session_id = req.session_id or uuid.uuid4().hex
     session = _session(session_id)
     consumed: Pending | None = None  # restored if the run fails, so the user can answer again
@@ -182,7 +242,10 @@ async def chat(req: ChatRequest) -> dict:
         if pending is None or pending.clarification.id != req.reply.clarification_id:
             raise HTTPException(409, detail=STALE_REPLY)
     session.pending, consumed = None, pending
+    step("scope", "Checking available data")
     scope = await run_in_threadpool(_scope)
+    step("scope", "Checking available data", "completed")
+    step("understanding", "Understanding your request")
     try:
         if req.reply and req.reply.option_id != "other":
             frame, _ = apply_option(pending, req.reply.option_id, scope, req.reply.text,
@@ -207,6 +270,7 @@ async def chat(req: ChatRequest) -> dict:
         log.warning("request interpretation failed: %s", type(exc).__name__)
         raise HTTPException(502, detail="The request could not be understood reliably. Please rephrase it.") from None
 
+    step("understanding", "Understanding your request", "completed")
     # All languages reach this same gate. Missing extraction is never an analysis default.
     if frame.period and (problem := period_problem(frame.period, scope)):
         frame.period = None
@@ -218,7 +282,8 @@ async def chat(req: ChatRequest) -> dict:
     # 2. Run the agent: it answers, or asks about one missing detail.
     evidence = Evidence()
     tools = AirQualityTools(app.state.repo, app.state.settings, evidence, frame=frame, scope=scope)
-    deps = AgentDeps(tools=tools, frame=frame, scope=scope)
+    deps = AgentDeps(tools=tools, frame=frame, scope=scope, progress=progress)
+    step("analysis", "Thinking")
     try:
         result = await agent.run(
             frame.prompt(scope),

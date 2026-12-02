@@ -2,7 +2,7 @@
 
 An assistant built for the DS2 Hackathon that turns air quality data from **Murska Sobota, Slovenia**, into answers people can understand.
 
-Users ask questions in plain language. The agent selects a Python tool, the tool retrieves and analyses the data, and the app displays an explanation with charts. Sensors, periods, sources, and data quality warnings appear alongside each answer.
+Users ask questions in plain language. The agent selects a Python tool, the tool retrieves and analyses the data, and the app displays an explanation with charts. Sensors, periods, sources, and data quality warnings appear below each answer.
 
 **Local development uses synthetic sample data.** The data is included in this repository; no separate download or database setup is required. Real DS2 data requires Connector endpoints and a token for each dataset.
 
@@ -45,7 +45,7 @@ Enter this question in the chat:
 
 With the included sample data, the expected result is **4 days**, with a PM10 period average of **47.9 µg/m³**. Daily limit checks are calculated separately from the period average.
 
-Use the **Sources** button to view charts, sensors, periods, and source records. In sample mode, the source is labelled **Sample data**.
+Charts, sensors, the selected period, and data quality warnings appear directly below each answer. Open **Data & agent details** for source records, tool arguments, and answer checks. In sample mode, the source is labelled **Sample data**. While a request runs, the chat shows live progress and actual tool executions; it does not display private model reasoning.
 
 More example questions:
 
@@ -60,7 +60,7 @@ More example questions:
 
 ```text
 Chat interface — HTML / CSS / JavaScript
-    ↓ POST /api/chat
+    ↓ POST /api/chat/stream (live progress + final result)
 FastAPI + session history
     ↓
 Structured request interpretation (model, no analysis tools)
@@ -116,7 +116,7 @@ The English demo uses structured model interpretation followed by backend valida
 3. Missing required fields produce a localized question with stable option ids and an **Other** text field. Selecting an option settles it directly; typed replies, including Other, go through interpretation again.
 4. Only a complete request reaches the analysis tools. The backend applies settled values to tool arguments in every language. It never relaxes these checks because text is non-English or difficult to interpret.
 
-Independent requests start fresh. Explicit follow-ups can retain earlier choices. If the model cannot establish a continuation, it is instructed to start a new request and ask for missing details. Interpretation errors preserve the pending question so the user can retry. The selected parameters appear above each completed answer.
+Independent requests start fresh. Explicit follow-ups can retain earlier choices. If the model cannot establish a continuation, it is instructed to start a new request and ask for missing details. Interpretation errors preserve the pending question so the user can retry. The selected parameters appear below each completed answer.
 
 Natural-language understanding still depends on the selected model; matching a quote and validating a schema cannot prove the semantic interpretation is correct. Requests can be rephrased or corrected through follow-ups. Clarification labels are localized; computed facts and some data-layer diagnostics remain in English.
 
@@ -191,7 +191,7 @@ The first version analyses only **air quality sensors** and **air quality measur
    ```
 
 4. Check fields, sensor identifiers, units, time zones, measurement frequency, and pagination. Adapt the normalization rules in `app/repository.py` if needed. Also verify that the first/last-record approach used to find the latest timestamp matches the endpoint's ordering.
-5. Restart the server and ask a question using real data. The source panel should show `Connector API`, or `Cached API call` for cached requests.
+5. Restart the server and ask a question using real data. The answer should show `Connector API`, or `Cached API call` for cached requests.
 
 The profiler writes results to `.cache/profiles/`. In sample mode, the same command profiles synthetic data without calling real endpoints.
 
@@ -235,6 +235,7 @@ Expected values are specific to the included **sample data**. Run with `DATA_MOD
 | --- | --- |
 | `GET /` | Chat interface. |
 | `GET /api/health` | Data mode, model, and configured datasets. |
+| `POST /api/chat/stream` | Streams newline-delimited JSON: `session`, `step`, then `result` or `error`. Errors after streaming starts carry a `status` field; the HTTP response is already 200. |
 | `POST /api/chat` | Sends a question; returns an answer, `session_id`, `evidence`, and `meta`. |
 | `POST /api/reset` | Resets server-side conversation history for a `session_id`. |
 
@@ -313,6 +314,6 @@ deploy/chart/           DS2 chart for the Marketplace
 | Model connection error | Is Ollama running? Does `ollama list` show the selected model? Is `OLLAMA_BASE_URL` correct? |
 | `Address already in use` | Choose another port: `uv run uvicorn app.main:app --port 8081`. |
 | Sources show `Sample data` | The app is using `DATA_MODE=sample`. Configure Connector mode and restart the server. |
-| `Computed facts shown` | The model's answer failed validation; the app is displaying computed facts. Inspect the checks in the source panel. |
+| `Computed facts shown` | The model's answer failed validation; the app is displaying computed facts. Inspect the checks under **Data & agent details**. |
 | Connector returns 401 / 403 | Check that the token belongs to the dataset, is valid, and uses the required `AUTH_SCHEME`. |
 | No data for the selected dates | Sample data covers November 1–21, 2026. An empty period does not mean zero pollution. |

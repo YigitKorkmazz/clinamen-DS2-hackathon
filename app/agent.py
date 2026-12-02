@@ -7,6 +7,8 @@ clarifying question (clarify.py) that the backend validates before the UI
 shows it as option buttons."""
 
 from dataclasses import dataclass
+from collections.abc import Callable
+import uuid
 
 from pydantic_ai import Agent, ModelRetry, RunContext, ToolOutput
 from pydantic_ai.models import Model
@@ -56,7 +58,7 @@ How to answer:
 - Mention data gaps or incomplete comparisons. Do not hide them.
 - Answer in the language of the user's question (English if unsure). Start with the direct answer in one or two
   sentences, then explain what it means for health. Keep it short.
-- Do not list URLs, endpoints or fetch times: the app shows the data sources next to your answer.
+- Do not list URLs, endpoints or fetch times: the app shows the data sources below your answer.
 """
 
 
@@ -66,6 +68,30 @@ class AgentDeps:
     frame: Frame | None = None
     scope: DataScope | None = None
     sensor_context: str = ""
+    progress: Callable[[dict], None] | None = None
+
+
+def _call_tool(ctx: RunContext[AgentDeps], name: str, fn: Callable, *args) -> dict:
+    """Report actual execution, including refusals, without exposing model reasoning."""
+    emit = ctx.deps.progress
+    step = {"type": "step", "id": uuid.uuid4().hex, "tool": name, "label": {
+        "find_sensors": "Finding sensors",
+        "summarize_air_quality": "Summarizing air quality",
+        "compare_sensors": "Comparing sensors",
+    }[name]}
+    if emit:
+        emit({"type": "step", "id": "analysis", "label": "Thinking", "state": "completed"})
+        emit({**step, "state": "running"})
+    try:
+        result = fn(*args)
+    except Exception:
+        if emit:
+            emit({**step, "state": "error"})
+        raise
+    if emit:
+        emit({**step, "state": "error" if result.get("error") else "completed"})
+        emit({"type": "step", "id": "answer", "label": "Preparing answer", "state": "running"})
+    return result
 
 
 def ask_user(
@@ -156,7 +182,7 @@ def find_sensors(ctx: RunContext[AgentDeps], pollutant: str | None = None, place
         pollutant: Optional pollutant code: pm10, pm25, no2, o3 or pm1.
         place: Optional part of a sensor name or area, for example "Rakičan" or "centre".
     """
-    return ctx.deps.tools.find_sensors(pollutant, place)
+    return _call_tool(ctx, "find_sensors", ctx.deps.tools.find_sensors, pollutant, place)
 
 
 @agent.tool
@@ -177,7 +203,8 @@ def summarize_air_quality(
         start_date: Only when the user gives dates: first day, YYYY-MM-DD.
         end_date: Only when the user gives dates: last day, YYYY-MM-DD.
     """
-    return ctx.deps.tools.summarize_air_quality(sensor_id, pollutant, start_date, end_date, weeks_before_latest)
+    return _call_tool(ctx, "summarize_air_quality", ctx.deps.tools.summarize_air_quality,
+                      sensor_id, pollutant, start_date, end_date, weeks_before_latest)
 
 
 @agent.tool
@@ -200,7 +227,8 @@ def compare_sensors(
         end_date: Only when the user gives dates: last day, YYYY-MM-DD.
         rank_by: "period_average" (average over the period) or "highest_hourly" (single highest hourly reading).
     """
-    return ctx.deps.tools.compare_sensors(pollutant, sensor_ids, start_date, end_date, weeks_before_latest, rank_by)
+    return _call_tool(ctx, "compare_sensors", ctx.deps.tools.compare_sensors,
+                      pollutant, sensor_ids, start_date, end_date, weeks_before_latest, rank_by)
 
 
 def build_model(settings: Settings) -> tuple[Model, ModelSettings]:

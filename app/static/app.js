@@ -9,7 +9,6 @@
 
   let chats = load();
   let activeId = null;
-  let selected = null; // index of the turn whose evidence is shown
   let busy = false;
   let openForm = null; // {turn, option}: the "Other" / date-range field shown under a question
   let shown = { chat: null, turns: 0 }; // what is already on screen: only newer messages animate in
@@ -121,37 +120,48 @@
       const fresh = i >= seen ? " new" : "";
       const user = `<li class="msg user${fresh}">${esc(t.q)}</li>`;
       let body;
-      if (t.pending) body = `<div class="typing" aria-label="Thinking"><span></span><span></span><span></span></div>`;
+      if (t.pending) body = `<div class="live-progress">${renderProgress(t)}</div>`;
       else if (t.error) body = `<p>${esc(t.error)}</p>`;
       else if (t.clar) body = renderQuestion(t, i, i === open && !busy);
-      else body = (t.settled ? `<div class="settled" aria-label="Selected parameters">${Object.values(t.settled).map((v) => `<span>${esc(v)}</span>`).join("")}</div>` : "") + renderText(t.a);
+      else body = renderText(t.a);
       const ev = t.evidence;
       // Data notes are written by the code that fetched the data, not by the model.
       const notes = ev && !t.pending && ev.warnings.length
         ? `<ul class="answer-notes" aria-label="Data notes">${ev.warnings.map((w) => `<li>${icon.alert}<span>${esc(w)}</span></li>`).join("")}</ul>` : "";
-      const tools = ev && !t.pending ? `
-        <div class="answer-tools">
-          <button class="chip" type="button" data-turn="${i}" aria-pressed="${i === selected}">${icon.layers}Sources · ${ev.sources.length}</button>
-          ${t.fallback ? `<span class="chip warn-chip">Computed facts shown</span>` : ""}
-        </div>` : "";
+      const data = ev && !t.pending ? renderEvidence(t) : "";
       const agentFresh = fresh || (t.arrived ? " new" : "");
-      return user + `<li class="msg agent${agentFresh}${t.error ? " error" : ""}${t.clar ? " clarify" : ""}"><div class="avatar" aria-hidden="true">${icon.swerve}</div><div class="answer">${body}${notes}${tools}</div></li>`;
+      return user + `<li class="msg agent${agentFresh}${t.error ? " error" : ""}${t.clar ? " clarify" : ""}"><div class="avatar" aria-hidden="true">${icon.swerve}</div><div class="answer">${body}${notes}${data}</div></li>`;
     }).join("");
     const scroller = $("scroller");
     scroller.scrollTop = turns.length ? scroller.scrollHeight : 0;
   }
 
-  function render() { renderHistory(); renderChat(); renderEvidence(); }
+  function render() { renderHistory(); renderChat(); }
 
   // ---- evidence -------------------------------------------------------------------
-  const EMPTY_EVIDENCE = $("evidence").innerHTML;
+  const ORIGIN = { api: "Connector API", cache: "Cached API call", sample: "Sample data" };
+  const CHOICE = { period: "Period", metric: "Ranked by", pollutant: "Pollutant", sensor: "Sensor" };
+
+  function renderProgress(turn) {
+    const steps = turn.steps || [];
+    const live = steps.filter((s) => s.state === "running");
+    const label = live.filter((s) => s.tool).at(-1)?.label || live.at(-1)?.label || "Thinking";
+    return `<div class="progress-heading"><span class="progress-spinner" aria-hidden="true"></span><span role="status">${esc(label)}…</span></div>${stepList(steps)}`;
+  }
+
+  function stepList(steps) {
+    return `<ol class="progress-steps" aria-label="Agent activity">${steps.map((s) => `<li class="step-${esc(s.state)}">
+      <span class="step-mark" aria-hidden="true">${s.state === "completed" ? "✓" : s.state === "error" ? "!" : s.state === "stopped" ? "–" : "·"}</span>
+      <span>${esc(s.label)}${s.tool ? ` <code>${esc(s.tool)}</code>` : ""}</span>
+      <span class="step-state">${s.state === "completed" ? "Done" : s.state === "error" ? "Needs attention" : s.state === "stopped" ? "Stopped" : "Running"}</span></li>`).join("")}</ol>`;
+  }
 
   function chartSVG(chart) {
     const W = 380, H = 200, L = 34, R = 8, T = 10, B = 26;
     const labels = [...new Set(chart.series.flatMap((s) => s.points.map((p) => p[0])))].sort();
     const values = chart.series.flatMap((s) => s.points.map((p) => p[1])).filter((v) => v !== null);
     if (!labels.length || !values.length) return "<p class='fine'>No values to plot.</p>";
-    const maxV = Math.max(...values, chart.limit_value || 0) * 1.12;
+    const maxV = Math.max(1, ...values, chart.limit_value || 0) * 1.12;
     const x = (i) => L + (labels.length === 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (labels.length - 1));
     const y = (v) => T + (H - T - B) * (1 - v / maxV);
     let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(chart.title)} for ${chart.series.length} sensor(s)">`;
@@ -163,7 +173,7 @@
     labels.forEach((lab, i) => {
       if (i % step === 0) {
         const t = chart.granularity === "hour" ? lab.slice(5, 13).replace("T", " ") + "h" : lab.slice(5);
-        svg += `<text x="${x(i)}" y="${H - 7}" font-size="10" text-anchor="middle" fill="#6b6258">${esc(t)}</text>`;
+        svg += `<text x="${x(i)}" y="${H - 7}" font-size="10" text-anchor="${i === labels.length - 1 ? "end" : "middle"}" fill="#6b6258">${esc(t)}</text>`;
       }
     });
     if (chart.limit_value) {
@@ -187,25 +197,21 @@
     return svg + `<div class="legend">${legend}</div>`;
   }
 
-  function renderEvidence() {
-    const chat = active();
-    const turn = chat && selected !== null ? chat.turns[selected] : null;
-    if (turn && turn.clar) { // a question is not a result: show no older charts or sources as its evidence
-      $("evidence").innerHTML = `<div class="evidence-empty"><div class="arch" aria-hidden="true"></div><p>No analysis has run yet.</p>
-        <p class="fine">Answer the question in the chat; the data behind the answer will appear here.</p></div>`;
-      return;
-    }
-    const ev = turn && turn.evidence;
-    if (!ev) { $("evidence").innerHTML = EMPTY_EVIDENCE; return; }
-    const ORIGIN = { api: "Connector API", cache: "Cached API call", sample: "Sample data" };
+  function renderEvidence(turn) {
+    const ev = turn.evidence;
     const parts = [];
-    const CHOICE = { period: "Period", metric: "Ranked by", pollutant: "Pollutant", sensor: "Sensor" };
-    if (turn.settled && Object.keys(turn.settled).length) parts.push(`<div class="ev-block"><h3>Your choices</h3><table class="ev-table">${
-      Object.entries(turn.settled).map(([k, v]) => `<tr><th scope="row">${esc(CHOICE[k] || k)}</th><td>${esc(v)}</td></tr>`).join("")}</table></div>`);
-    if (ev.warnings.length) parts.push(`<div class="ev-block">${ev.warnings.map((w) => `<div class="note">${icon.alert}<span>${esc(w)}</span></div>`).join("")}</div>`);
-    ev.charts.forEach((c) => parts.push(`<div class="ev-block"><h3>${esc(c.title)} <small>${esc(c.unit)}</small></h3><div class="chart-card">${chartSVG(c)}</div></div>`));
+    const choices = { ...turn.settled };
+    if (!choices.period && ev.periods.length) choices.period = ev.periods.map((p) => `${p.start} → ${p.end}`).join("; ");
+    if (ev.sensors.length) choices.sensor = ev.sensors.map((s) => s.name || s.id).join(", ");
+    const summary = `<dl class="answer-context" aria-label="Analysis details">${Object.entries(choices).map(([k, v]) =>
+      `<div class="context-${esc(k)}"><dt>${esc(CHOICE[k] || k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
+    const origins = [...new Set(ev.sources.map((s) => s.origin))].map((origin) =>
+      `<span class="origin ${esc(origin)}">${esc(ORIGIN[origin] || origin)}</span>`).join("");
+    // A model retry can record the same chart twice. Keep every call in the details,
+    // but display an identical chart only once.
+    const uniqueCharts = [...new Map(ev.charts.map((c) => [JSON.stringify(c), c])).values()];
+    const charts = uniqueCharts.map((c) => `<figure class="inline-chart"><figcaption>${esc(c.title)} <small>${esc(c.unit)}</small></figcaption><div class="chart-card">${chartSVG(c)}</div></figure>`).join("");
     if (ev.key_facts && ev.key_facts.length) parts.push(`<div class="ev-block"><h3>Computed facts</h3><ul class="facts">${ev.key_facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
-    if (ev.periods.length) parts.push(`<div class="ev-block"><h3>Period</h3>${ev.periods.map((p) => `<div class="period">${esc(p.start)} → ${esc(p.end)}</div>`).join("")}</div>`);
     if (ev.sensors.length) parts.push(`<div class="ev-block"><h3>Sensors</h3><table class="ev-table"><tr><th>ID</th><th>Name</th><th>Area</th></tr>${
       ev.sensors.map((s) => `<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${esc(s.area)}</td></tr>`).join("")}</table></div>`);
     if (ev.sources.length) parts.push(`<div class="ev-block"><h3>Data sources</h3><table class="ev-table"><tr><th>Dataset</th><th>Origin</th><th>Records</th></tr>${
@@ -215,19 +221,19 @@
         <td>${esc(s.records)}${s.total_available != null ? " of " + esc(s.total_available) : ""}${s.truncated ? "<br><strong>partial</strong>" : ""}</td></tr>`).join("")}</table></div>`);
     if (ev.answer_checks && ev.answer_checks.length) parts.push(`<div class="ev-block"><h3>Answer checks</h3><p class="fine">The first draft of this answer failed these checks and was rewritten:</p><ul class="facts">${ev.answer_checks.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
     if (ev.tool_calls.length) parts.push(`<div class="ev-block steps"><h3>Agent steps</h3>${ev.tool_calls.map((t) => `<code>${esc(t.tool)}(${esc(JSON.stringify(t.args))})</code>`).join("")}</div>`);
-    $("evidence").innerHTML = parts.join("") || `<div class="evidence-empty"><p>This answer did not use any data.</p></div>`;
+    if (turn.steps?.length) parts.push(`<div class="ev-block"><h3>Activity</h3>${stepList(turn.steps)}</div>`);
+    return `<section class="answer-data" aria-label="Data behind the answer">${summary}<div class="answer-origins">${origins}${turn.fallback ? '<span class="chip warn-chip">Computed facts shown</span>' : ""}</div>${charts}
+      <details class="answer-details"><summary>${icon.layers}Data &amp; agent details · ${ev.sources.length} source${ev.sources.length === 1 ? "" : "s"}</summary><div class="details-body">${parts.join("") || "No data sources were used."}</div></details></section>`;
   }
 
   // ---- actions ------------------------------------------------------------------------
   function newChat() {
-    activeId = null; selected = null;
+    activeId = null;
     closeDrawers(); render(); $("input").focus();
   }
 
   function openChat(id) {
     activeId = id;
-    const chat = active();
-    selected = chat && chat.turns.length ? chat.turns.length - 1 : null;
     closeDrawers(); render();
   }
 
@@ -235,7 +241,7 @@
     const chat = chats.find((c) => c.id === id);
     if (!chat || !confirm(`Delete “${chat.title}”? This cannot be undone.`)) return;
     chats = chats.filter((c) => c.id !== id); save();
-    if (activeId === id) { activeId = null; selected = null; }
+    if (activeId === id) { activeId = null; }
     render();
   }
 
@@ -249,20 +255,44 @@
       chats.push(chat); activeId = chat.id;
     }
     const source = from !== undefined ? chat.turns[from] : null;
-    const turn = { q: shown, pending: true };
+    const turn = { q: shown, pending: true, steps: [] };
     chat.turns.push(turn); chat.updatedAt = Date.now();
     render();
     let stale = false;
     try {
-      const res = await fetch("api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, session_id: chat.sessionId }) });
-      const body = await res.json().catch(() => ({}));
-      if (res.status === 409) { stale = true; throw new Error(body.detail || "This question is no longer open."); }
-      if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : `The server answered ${res.status}.`);
+      const res = await fetch("api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, session_id: chat.sessionId }) });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        stale = res.status === 409;
+        throw new Error(typeof error.detail === "string" ? error.detail : `The server answered ${res.status}.`);
+      }
+      let body;
+      await readEvents(res, (event) => {
+        if (event.type === "session") chat.sessionId = event.session_id;
+        if (event.type === "step") {
+          const previous = turn.steps.findIndex((s) => s.id === event.id);
+          if (previous < 0) turn.steps.push(event); else turn.steps[previous] = event;
+          if (activeId === chat.id) {
+            const progress = $("messages").querySelector(".live-progress");
+            if (progress) {
+              const scroller = $("scroller");
+              const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 100;
+              progress.innerHTML = renderProgress(turn);
+              if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+            }
+          }
+        }
+        if (event.type === "error") {
+          stale = event.status === 409;
+          throw new Error(event.detail || "The request failed.");
+        }
+        if (event.type === "result") body = event.data;
+      });
+      if (!body) throw new Error("The connection ended before an answer arrived.");
       chat.sessionId = body.session_id;
       chat.turns.forEach((t) => { if (t !== turn && isOpen(t)) t.closed = true; }); // the server keeps one open question
       if (body.type === "clarification") turn.clar = body.clarification;
       else { turn.a = body.answer; turn.evidence = body.evidence; turn.settled = body.settled || null; turn.fallback = !!(body.meta && body.meta.fallback); }
-      selected = chat.turns.length - 1;
     } catch (err) {
       if (stale && source) { // an old option: nothing was run, so do not leave a turn for it
         chat.turns.splice(chat.turns.indexOf(turn), 1);
@@ -272,10 +302,34 @@
         turn.error = `Something went wrong: ${err.message} You can try again.`;
       }
     } finally {
+      turn.steps.forEach((s) => { if (s.state === "running") s.state = turn.error ? "stopped" : "completed"; });
       delete turn.pending; chat.updatedAt = Date.now();
       busy = false; $("send").disabled = false;
       turn.arrived = true; render(); delete turn.arrived; // animate the reply once, not on later redraws
       save();
+    }
+  }
+
+  // Fetch can split JSON and UTF-8 characters anywhere, including the final line.
+  async function readEvents(response, onEvent) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        let end;
+        while ((end = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, end).trim(); buffer = buffer.slice(end + 1);
+          if (line) onEvent(JSON.parse(line));
+        }
+        if (done) break;
+      }
+      if (buffer.trim()) onEvent(JSON.parse(buffer));
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
   }
 
@@ -291,23 +345,14 @@
     post({ reply: { clarification_id: t.clar.id, option_id: optionId, ...extra } }, shown || option.label, i);
   }
 
-  // ---- drawers (narrow screens) ---------------------------------------------------------
-  // Wide screens: the sources panel is a column that collapses (open by default).
-  // Narrower screens: it is a drawer over the chat.
-  // The chat-history sidebar works the same way below 820px.
-  const drawerMode = matchMedia("(max-width: 1200px)");
+  // ---- chat history drawer (narrow screens) --------------------------------------------
   const sidebarDrawerMode = matchMedia("(max-width: 820px)");
-
   function setDrawer(name, open) {
     app.classList.toggle(name + "-open", open);
-    $("scrim").hidden = !(app.classList.contains("sidebar-open") || app.classList.contains("evidence-open"));
+    $("scrim").hidden = !app.classList.contains("sidebar-open");
   }
-  function closeDrawers() { setDrawer("sidebar", false); setDrawer("evidence", false); }
+  function closeDrawers() { setDrawer("sidebar", false); }
 
-  function showEvidence(open) {
-    if (drawerMode.matches) setDrawer("evidence", open);
-    else app.classList.toggle("evidence-collapsed", !open);
-  }
   function showSidebar(open) {
     if (sidebarDrawerMode.matches) setDrawer("sidebar", open);
     else app.classList.toggle("sidebar-collapsed", !open);
@@ -346,11 +391,6 @@
       if (field) field.focus();
       return;
     }
-    const chip = e.target.closest("[data-turn]");
-    if (!chip) return;
-    selected = Number(chip.dataset.turn);
-    renderChat(); renderEvidence();
-    showEvidence(true);
   });
   $("messages").addEventListener("submit", (e) => {
     const form = e.target.closest(".choice-form");
@@ -387,7 +427,6 @@
   });
   $("openSidebar").addEventListener("click", () => showSidebar(true));
   $("closeSidebar").addEventListener("click", () => showSidebar(false));
-  $("closeEvidence").addEventListener("click", () => showEvidence(false));
   $("scrim").addEventListener("click", closeDrawers);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawers(); });
 
