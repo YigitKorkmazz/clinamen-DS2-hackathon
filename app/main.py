@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
@@ -54,7 +55,8 @@ async def lifespan(app: FastAPI):
     client.close()
 
 
-app = FastAPI(title="DS2 Murska Sobota air quality agent", lifespan=lifespan)
+app = FastAPI(title="clinamen - DS2 Murska Sobota air quality agent", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 def trim_history(messages: list[ModelMessage]) -> list[ModelMessage]:

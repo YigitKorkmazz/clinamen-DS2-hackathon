@@ -100,6 +100,7 @@ class AirQualityTools:
         key = self._pollutant(pollutant)
         sensor = self._sensor(sensor_id)
         self._check_measures(sensor, key)
+        self.evidence.add_sensor(sensor.public())
         start, end = self._window(start_date, end_date)
         rows, source = self.repo.measurements(start, end, {sensor.id})
         self._note_source(source)
