@@ -160,7 +160,6 @@
   function render() { renderHistory(); renderChat(); }
 
   // ---- evidence -------------------------------------------------------------------
-  const ORIGIN = { api: "Connector API", cache: "Cached API call", sample: "Sample data" };
   const CHOICE = { period: "Period", metric: "Ranked by", pollutant: "Pollutant", sensor: "Sensor" };
 
   function renderProgress(turn) {
@@ -226,25 +225,22 @@
     if (ev.sensors.length) choices.sensor = ev.sensors.map((s) => s.name || s.id).join(", ");
     const summary = `<dl class="answer-context" aria-label="Analysis details">${Object.entries(choices).map(([k, v]) =>
       `<div class="context-${esc(k)}"><dt>${esc(CHOICE[k] || k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
-    const origins = [...new Set(ev.sources.map((s) => s.origin))].map((origin) =>
-      `<span class="origin ${esc(origin)}">${esc(ORIGIN[origin] || origin)}</span>`).join("");
     // A model retry can record the same chart twice. Keep every call in the details,
     // but display an identical chart only once.
     const uniqueCharts = [...new Map(ev.charts.map((c) => [JSON.stringify(c), c])).values()];
     const charts = uniqueCharts.map((c) => `<figure class="inline-chart"><figcaption>${esc(c.title)} <small>${esc(c.unit)}</small></figcaption><div class="chart-card">${chartSVG(c)}</div></figure>`).join("");
-    const map = window.SensorMap?.render(ev.sensors, { sample: ev.sources.some((s) => s.origin === "sample") }) || "";
+    const map = window.SensorMap?.render(ev.sensors) || "";
     if (ev.key_facts && ev.key_facts.length) parts.push(`<div class="ev-block"><h3>Computed facts</h3><ul class="facts">${ev.key_facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
     if (ev.sensors.length) parts.push(`<div class="ev-block"><h3>Sensors</h3><table class="ev-table"><tr><th>ID</th><th>Name</th><th>Area</th></tr>${
       ev.sensors.map((s) => `<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${esc(s.area)}</td></tr>`).join("")}</table></div>`);
-    if (ev.sources.length) parts.push(`<div class="ev-block"><h3>Data sources</h3><table class="ev-table"><tr><th>Dataset</th><th>Origin</th><th>Records</th></tr>${
+    if (ev.sources.length) parts.push(`<div class="ev-block"><h3>Data sources</h3><table class="ev-table"><tr><th>Dataset</th><th>Records</th></tr>${
       ev.sources.map((s) => `<tr>
         <td>${esc(s.catalog_id)}<br><code>${esc(s.endpoint)}</code>${Object.keys(s.params).length ? `<br><code>${esc(JSON.stringify(s.params))}</code>` : ""}<br><code>fetched ${esc(fmtTime(s.fetched_at))}</code></td>
-        <td><span class="origin ${esc(s.origin)}">${ORIGIN[s.origin] || esc(s.origin)}</span></td>
         <td>${esc(s.records)}${s.total_available != null ? " of " + esc(s.total_available) : ""}${s.truncated ? "<br><strong>partial</strong>" : ""}</td></tr>`).join("")}</table></div>`);
     if (ev.answer_checks && ev.answer_checks.length) parts.push(`<div class="ev-block"><h3>Answer checks</h3><p class="fine">The first draft of this answer failed these checks and was rewritten:</p><ul class="facts">${ev.answer_checks.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
     if (ev.tool_calls.length) parts.push(`<div class="ev-block steps"><h3>Agent steps</h3>${ev.tool_calls.map((t) => `<code>${esc(t.tool)}(${esc(JSON.stringify(t.args))})</code>`).join("")}</div>`);
     if (turn.steps?.length) parts.push(`<div class="ev-block"><h3>Activity</h3>${stepList(turn.steps)}</div>`);
-    return `<section class="answer-data" aria-label="Data behind the answer">${summary}<div class="answer-origins">${origins}${turn.fallback ? '<span class="chip warn-chip">Computed facts shown</span>' : ""}</div>${charts}${map}
+    return `<section class="answer-data" aria-label="Data behind the answer">${summary}${charts}${map}
       <details class="answer-details"><summary>${icon.layers}Data &amp; agent details · ${ev.sources.length} source${ev.sources.length === 1 ? "" : "s"}</summary><div class="details-body">${parts.join("") || "No data sources were used."}</div></details></section>`;
   }
 

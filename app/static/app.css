@@ -190,14 +190,6 @@ svg { display: block; }
 .facts { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
 .facts li { margin-bottom: 6px; }
 .ev-block .fine { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
-.chip {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; font-size: 13px; font-weight: 550;
-  border: 1px solid var(--line-strong); border-radius: 2px; background: var(--surface); color: var(--ink-soft);
-}
-.chip svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; }
-.chip:hover { border-color: var(--teal); color: var(--teal); }
-.chip[aria-pressed="true"] { background: var(--teal-soft); border-color: var(--teal); color: var(--teal-deep); }
-.chip.warn-chip { border-color: #e6c9a3; background: var(--amber-soft); color: var(--amber-ink); cursor: default; }
 .msg.error .answer { padding: 10px 14px; border-radius: var(--r-md); background: var(--danger-soft); color: var(--danger); }
 .typing { display: inline-flex; gap: 5px; padding: 10px 0; }
 .typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); animation: blink 1.2s infinite ease-in-out; }
@@ -263,10 +255,6 @@ svg { display: block; }
 .ev-table th { text-align: left; font-weight: 600; font-size: 12px; color: var(--muted); padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); }
 .ev-table td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; font-variant-numeric: tabular-nums; }
 .ev-table code { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
-.origin { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.origin.api { background: var(--teal-soft); color: var(--teal-deep); }
-.origin.cache { background: #ebe9f1; color: #44405a; }
-.origin.sample { background: var(--amber-soft); color: var(--amber-ink); }
 .steps code { display: block; padding: 6px 10px; margin-bottom: 6px; border-radius: var(--r-sm); background: var(--paper); font-size: 12.5px; overflow-wrap: anywhere; }
 
 .chart-card { padding: 14px 14px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: #fff; }
@@ -311,7 +299,6 @@ svg { display: block; }
 .follow-up span { margin-left: auto; }
 .follow-up:hover:not(:disabled) { border-color: var(--teal); background: var(--teal-soft); }
 .follow-up:disabled { cursor: wait; opacity: .5; }
-.answer-origins { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 .inline-chart { margin: 0 0 20px; }
 .inline-chart figcaption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; font-family: var(--serif); font-size: 18px; }
 .inline-chart small { font-family: var(--sans); color: var(--muted); font-size: 12px; }

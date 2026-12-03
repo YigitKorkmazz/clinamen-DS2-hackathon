@@ -63,9 +63,9 @@ Enter this question in the chat:
 
 With the included sample data, the expected result is **4 days**, with a PM10 period average of **47.9 µg/m³**. Daily limit checks are calculated separately from the period average.
 
-Charts, sensors, the selected period, and data quality warnings appear directly below each answer. Open **Data & agent details** for source records, tool arguments, and answer checks. In sample mode, the source is labelled **Sample data**. While a request runs, the chat shows live progress and actual tool executions; it does not display private model reasoning.
+Charts, sensors, the selected period, and data quality warnings appear directly below each answer. Open **Data & agent details** for source records, tool arguments, and answer checks. Fetch origin remains available in the API evidence (`sources[].origin`). While a request runs, the chat shows live progress and actual tool executions; it does not display private model reasoning.
 
-**Sensor locations** shows a geographic coordinate overview below the charts. It works offline without map tiles, marks invented sample locations, and links each sensor to its street map on OpenStreetMap. Sensors without valid coordinates are reported rather than placed at invented locations.
+**Sensor locations** shows a geographic coordinate overview below the charts. It works offline without map tiles and links each sensor to its street map on OpenStreetMap. Sensors without valid coordinates are reported rather than placed at invented locations.
 
 **Explore further** offers explicit next questions based on the completed analysis: the previous period, a different ranking measure, or supported limit checks. Clicking a suggestion sends the full question through the normal validation flow. Suggestions do not run automatically or silently fill missing parameters. Previous-period suggestions stay within the known data coverage.
 
@@ -219,7 +219,7 @@ The first version analyses only **air quality sensors** and **air quality measur
    ```
 
 4. Check fields, sensor identifiers, units, time zones, measurement frequency, and pagination. Adapt the normalization rules in `app/repository.py` if needed. Also verify that the first/last-record approach used to find the latest timestamp matches the endpoint's ordering.
-5. Restart the server and ask a question using real data. The answer should show `Connector API`, or `Cached API call` for cached requests.
+5. Restart the server and ask a question using real data. Inspect API evidence: `sources[].origin` should be `api` for a fresh Connector retrieval, or `cache` for cached requests.
 
 The profiler writes results to `.cache/profiles/`. In sample mode, the same command profiles synthetic data without calling real endpoints.
 
@@ -355,7 +355,7 @@ deploy/chart/           DS2 chart for the Marketplace
 | --- | --- |
 | Model connection error | For Azure, check the endpoint, key, deployment name, and API version. For Ollama, check that the service is running, `ollama list` contains the model, and `OLLAMA_BASE_URL` is correct. |
 | `Address already in use` | Choose another port: `uv run uvicorn app.main:app --port 8081`. |
-| Sources show `Sample data` | The app is using `DATA_MODE=sample`. Configure Connector mode and restart the server. |
+| API evidence reports `origin: sample` | The app is using `DATA_MODE=sample`. Configure Connector mode and restart the server. |
 | `Computed facts shown` | The model's answer failed validation; the app is displaying computed facts. Inspect the checks under **Data & agent details**. |
 | Connector returns 401 / 403 | Check that the token belongs to the dataset, is valid, and uses the required `AUTH_SCHEME`. |
 | No data for the selected dates | Sample data covers November 1–21, 2026. An empty period does not mean zero pollution. |

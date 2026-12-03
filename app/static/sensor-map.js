@@ -1,6 +1,6 @@
 // Dependency-free geographic overview. No sensor coordinates leave this page until
 // a user follows an OpenStreetMap link. The overview remains usable without tiles.
-// Public API: SensorMap.render(sensors, {sample: boolean}) -> HTML;
+// Public API: SensorMap.render(sensors) -> HTML;
 // SensorMap.mount(container) -> void (no initialization required for this SVG view).
 (() => {
   "use strict";
@@ -13,7 +13,7 @@
   const linkAttributes = 'target="_blank" rel="noopener noreferrer"';
   const degrees = (value, axis) => `${Math.abs(value).toFixed(3)}° ${axis === "lat" ? (value < 0 ? "S" : "N") : (value < 0 ? "W" : "E")}`;
 
-  function render(sensors, { sample = false } = {}) {
+  function render(sensors) {
     const all = Array.isArray(sensors) ? sensors : [];
     if (!all.length) return "";
     const valid = all.filter((sensor) => sensor && coord(sensor.lat, 90) && coord(sensor.lon, 180));
@@ -51,7 +51,7 @@
       return `<a href="${streetMap(sensor)}" ${linkAttributes} aria-label="${escape(label)} — open street map"><title>${escape(label)}</title><circle class="sensor-map__pin-halo" cx="${x(sensor.lon)}" cy="${y(sensor.lat)}" r="14"/><circle class="sensor-map__pin" cx="${x(sensor.lon)}" cy="${y(sensor.lat)}" r="10" fill="${color}"/><text class="sensor-map__pin-number" x="${x(sensor.lon)}" y="${y(sensor.lat) + 4}" text-anchor="middle">${index + 1}</text></a>`;
     }).join("");
     const legend = valid.map((sensor, index) => `<li><a href="${streetMap(sensor)}" ${linkAttributes} aria-label="${escape(sensor.name || sensor.id)} — open street map in a new tab"><span class="sensor-map__key" style="--pin-color:${colors[index % colors.length]}">${index + 1}</span><span><span class="sensor-map__name">${escape(sensor.name || sensor.id)}</span><span class="sensor-map__coordinates">${escape(sensor.id)} · ${sensor.lat.toFixed(4)}, ${sensor.lon.toFixed(4)}</span></span><span class="sensor-map__external" aria-hidden="true">↗</span></a></li>`).join("");
-    return `<figure class="sensor-map"><figcaption>Sensor locations${sample ? '<span class="sensor-map__sample">Invented sample locations</span>' : ""}</figcaption><p class="sensor-map__caption">Coordinate overview without a street basemap. Select a sensor to open its street map in a new tab.</p><div class="sensor-map__layout"><svg class="sensor-map__canvas" viewBox="0 0 ${width} ${height}" role="img" aria-label="Geographic coordinate overview of ${valid.length} sensor${valid.length === 1 ? "" : "s"}, north at the top"><rect class="sensor-map__background" x="${left}" y="${top}" width="${plotWidth}" height="${plotHeight}" rx="7"/><g class="sensor-map__grid">${grid.join("")}</g><text class="sensor-map__north" x="${width - right}" y="17" text-anchor="end">N ↑</text>${pins}</svg><ul class="sensor-map__legend" aria-label="Sensors on the map">${legend}</ul></div>${missing ? `<p class="sensor-map__missing">${missing} sensor${missing === 1 ? " has" : "s have"} no valid coordinates and ${missing === 1 ? "is" : "are"} not plotted.</p>` : ""}</figure>`;
+    return `<figure class="sensor-map"><figcaption>Sensor locations</figcaption><p class="sensor-map__caption">Coordinate overview without a street basemap. Select a sensor to open its street map in a new tab.</p><div class="sensor-map__layout"><svg class="sensor-map__canvas" viewBox="0 0 ${width} ${height}" role="img" aria-label="Geographic coordinate overview of ${valid.length} sensor${valid.length === 1 ? "" : "s"}, north at the top"><rect class="sensor-map__background" x="${left}" y="${top}" width="${plotWidth}" height="${plotHeight}" rx="7"/><g class="sensor-map__grid">${grid.join("")}</g><text class="sensor-map__north" x="${width - right}" y="17" text-anchor="end">N ↑</text>${pins}</svg><ul class="sensor-map__legend" aria-label="Sensors on the map">${legend}</ul></div>${missing ? `<p class="sensor-map__missing">${missing} sensor${missing === 1 ? " has" : "s have"} no valid coordinates and ${missing === 1 ? "is" : "are"} not plotted.</p>` : ""}</figure>`;
   }
 
   window.SensorMap = Object.freeze({ render, mount() {} });

@@ -1,7 +1,6 @@
 /* Sensor coordinate map uses the same palette as the answer charts. */
 .sensor-map { margin: 22px 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .sensor-map figcaption { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-family: var(--serif); font-size: 18px; }
-.sensor-map__sample { padding: 2px 8px; border-radius: 99px; font: 600 11px/1.5 var(--sans); color: var(--amber-ink); background: var(--amber-soft); }
 .answer .sensor-map__caption { margin: 5px 0 12px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .sensor-map__layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); align-items: center; gap: 12px; }
 .sensor-map__canvas { width: 100%; height: auto; min-width: 0; }
