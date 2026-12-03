@@ -1,6 +1,7 @@
 """End-to-end through FastAPI with a scripted model (no LLM, no network)."""
 
 import json
+import asyncio
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,7 +38,7 @@ def inventing(messages, info):
 
 
 @pytest.fixture
-def client(monkeypatch, tmp_path):
+def client(monkeypatch, tmp_path, scripted_interpretation):
     monkeypatch.setenv("DATA_MODE", "sample")
     monkeypatch.setenv("LLM_PROVIDER", "test")
     monkeypatch.setenv("CACHE_DIR", str(tmp_path))
@@ -71,7 +72,9 @@ def test_chat_returns_answer_with_code_recorded_evidence(client):
 
 
 def test_index_page(client):
-    assert "Data behind the answer" in client.get("/").text
+    page = client.get("/").text
+    assert 'id="messages"' in page
+    assert 'id="evidencePanel"' not in page
 
 
 def test_invented_numbers_are_rejected_and_code_facts_shown(client):
@@ -80,3 +83,74 @@ def test_invented_numbers_are_rejected_and_code_facts_shown(client):
     assert body["meta"]["fallback"] is True
     assert "999" not in body["answer"] and "Ranking by period average" in body["answer"]
     assert any("999" in c for c in body["evidence"]["answer_checks"])
+
+
+def stream_events(client, payload):
+    response = client.post("/api/chat/stream", json=payload)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    return [json.loads(line) for line in response.text.splitlines()]
+
+
+def test_stream_reports_actual_tool_lifecycle_and_same_evidence(client):
+    events = stream_events(client, {"message": "Which sensor had the highest PM10 average in the most recent week?"})
+    assert events[0]["type"] == "session"
+    calls = [e for e in events if e.get("tool")]
+    assert [(e["tool"], e["state"]) for e in calls] == [
+        ("compare_sensors", "running"), ("compare_sensors", "completed")]
+    assert calls[0]["id"] == calls[1]["id"]
+    assert events.index(calls[0]) < events.index(calls[1]) < len(events) - 1
+    result = events[-1]
+    assert result["type"] == "result"
+    assert result["data"]["session_id"] == events[0]["session_id"]
+    assert result["data"]["evidence"]["charts"]
+    assert {s["origin"] for s in result["data"]["evidence"]["sources"]} == {"sample"}
+    assert "token" not in json.dumps(events).lower()
+
+
+def test_stream_clarification_does_not_claim_analysis_and_rejects_stale_reply(client):
+    events = stream_events(client, {"message": "Which sensor had the highest PM10?"})
+    assert not any(e.get("tool") for e in events)
+    body = events[-1]["data"]
+    assert body["type"] == "clarification" and body["evidence"] is None
+    stale = stream_events(client, {"session_id": body["session_id"], "reply": {
+        "clarification_id": "stale", "option_id": "latest_week"}})
+    assert stale[-1]["type"] == "error" and stale[-1]["status"] == 409
+    assert not any(e.get("tool") for e in stale)
+    assert client.app.state.sessions[body["session_id"]].pending.clarification.id == body["clarification"]["id"]
+
+
+def test_stream_exposes_tool_refusals_as_errors(client):
+    def refused(messages, info):
+        if not current_returns(messages):
+            return ModelResponse(parts=[ToolCallPart("summarize_air_quality", {"pollutant": "pm10", "sensor_id": "5401"})])
+        return ModelResponse(parts=[TextPart("No analysis was possible.")])
+
+    client.app.state.model = FunctionModel(refused)
+    events = stream_events(client, {"message": "Which sensor had the highest PM10 average in the most recent week?"})
+    calls = [e for e in events if e.get("tool")]
+    assert calls[0]["state"] == "running"
+    assert calls[1]["state"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_progress_arrives_before_the_answer_is_ready(monkeypatch):
+    gate = asyncio.Event()
+
+    async def blocked(req, progress):
+        progress({"type": "step", "id": "working", "label": "Thinking", "state": "running"})
+        await gate.wait()
+        return {"answer": "Done"}
+
+    monkeypatch.setattr(main, "_chat", blocked)
+    main.app.state.sessions = {}
+    response = await main.chat_stream(main.ChatRequest(message="Test"))
+    iterator = response.body_iterator
+    try:
+        assert json.loads(await anext(iterator))["type"] == "session"
+        event = json.loads(await asyncio.wait_for(anext(iterator), timeout=1))
+        assert event["type"] == "step" and not gate.is_set()
+        gate.set()
+        assert json.loads(await anext(iterator))["type"] == "result"
+    finally:
+        await iterator.aclose()

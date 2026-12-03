@@ -72,7 +72,7 @@ def careful(messages, info):
 
 
 @pytest.fixture
-def client(monkeypatch, tmp_path):
+def client(monkeypatch, tmp_path, scripted_interpretation):
     monkeypatch.setenv("DATA_MODE", "sample")
     monkeypatch.setenv("LLM_PROVIDER", "test")
     monkeypatch.setenv("CACHE_DIR", str(tmp_path))
@@ -160,7 +160,8 @@ def test_other_with_readable_text_and_with_text_left_to_the_agent(client):
     args = analysis_calls(done)[0]["args"]
     assert (args["start_date"], args["end_date"]) == ("2026-11-08", "2026-11-14")
 
-    # Text the parser cannot read goes to the agent, which may pick the arguments itself.
+    # The language-understanding fixture resolves this explicit latest-data reply.
+    # It does not waive the backend's period requirement.
     first = ask(client, "Which sensor had the highest PM10 on average?")
     vague = pick(client, first, "other", text="whatever is newest").json()
     assert vague["type"] == "answer" and analysis_calls(vague)[0]["args"]["weeks_before_latest"] == 0
@@ -222,11 +223,11 @@ def test_new_question_typed_while_a_question_is_open_replaces_it(client):
     assert pick(client, first, "latest_week").status_code == 409
 
 
-def test_backend_asks_itself_when_the_model_writes_the_question_as_text(client):
+def test_backend_asks_before_analysis_when_a_detail_is_missing(client):
     client.app.state.model = FunctionModel(lambda m, i: ModelResponse(parts=[TextPart("Which week do you mean?")]))
     body = ask(client, QUESTION)
     assert body["type"] == "clarification" and body["clarification"]["slot"] == "period"
-    assert body["meta"]["fallback"] is True
+    assert not body["meta"].get("fallback")
 
 
 def test_model_cannot_ask_about_a_settled_detail(client):
@@ -239,7 +240,7 @@ def test_model_cannot_ask_about_a_settled_detail(client):
     client.app.state.model = FunctionModel(asks_period_first)
     body = ask(client, "Which sensor had the highest PM10 in the most recent week?")
     clar = body["clarification"]
-    assert clar["slot"] == "metric" and clar["question"] == "Which measure?"
+    assert clar["slot"] == "metric" and "compare" in clar["question"]
     assert [o["id"] for o in clar["options"]] == ["period_average", "highest_hourly", "other"]  # invented id dropped
 
 
@@ -354,8 +355,9 @@ def test_answer_checks_read_the_single_highest_ranking():
     assert check_answer(good, q, msgs, calls) == []
 
 
-def test_requests_the_parser_cannot_read_are_left_to_the_agent(scope):
+def test_unparsed_languages_never_waive_the_gate(scope):
     frame = Frame.from_text("Kateri senzor je imel najvišje povprečje PM10 v zadnjem tednu s podatki?", scope)
-    assert frame.interpret and frame.missing() == [] and frame.pollutants == ["pm10"]
-    assert "Still missing" not in frame.prompt(scope)  # the agent reads the details itself
-    assert not Frame.from_text(QUESTION, scope).interpret
+    assert "period" in frame.missing() and frame.pollutants == ["pm10"]
+    assert "Still missing" in frame.prompt(scope)
+    frame.free_text["period"] = "nejasno obdobje"
+    assert "period" in frame.missing() and not frame.left_to_agent("period")

@@ -5,13 +5,17 @@
 
 import logging
 import uuid
-from contextlib import asynccontextmanager
+import asyncio
+import json
+from collections.abc import Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
 from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
@@ -24,13 +28,10 @@ from app.clarify import (
     Frame,
     Pending,
     ReplyProblem,
-    answer_with_text,
     apply_option,
     backend_question,
-    is_follow_up,
     period_problem,
     resolved_values,
-    text_answers_pending,
 )
 from app.config import get_settings
 from app.connector import ConnectorClient, DataSourceError
@@ -39,6 +40,8 @@ from app.provenance import Evidence
 from app.repository import AirQualityRepository
 from app.sample_transport import SampleTransport
 from app.tools import AirQualityTools
+from app.interpretation import UnsupportedLanguage, interpret_request
+from app.localization import labels, period_note
 
 log = logging.getLogger("ds2agent")
 STATIC = Path(__file__).parent / "static"
@@ -125,6 +128,7 @@ def health() -> dict:
         "llm_provider": s.llm_provider,
         "llm_model": s.llm_model if s.llm_provider != "test" else "test",
         "configured_datasets": configured_keys(s),
+        "enable_multilingual": s.enable_multilingual,
     }
 
 
@@ -171,43 +175,115 @@ def _scope() -> DataScope | None:
 
 @app.post("/api/chat")
 async def chat(req: ChatRequest) -> dict:
+    return await _chat(req)
+
+
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatRequest) -> StreamingResponse:
+    """NDJSON: real progress events followed by exactly one result or error.
+
+    Keep /api/chat's JSON contract for scripts. This route runs the same logic;
+    tool callbacks can originate in worker threads, so marshal them onto the loop.
+    """
+    req = req.model_copy(update={"session_id": req.session_id or uuid.uuid4().hex})
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[dict] = asyncio.Queue()
+
+    def emit(event: dict) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, event)
+
+    async def run() -> None:
+        session = _session(req.session_id)
+        previous_pending = session.pending
+        try:
+            result = await _chat(req, emit)
+            emit({"type": "result", "data": result})
+        except asyncio.CancelledError:
+            session.pending = session.pending or previous_pending
+            raise
+        except HTTPException as exc:
+            emit({"type": "error", "status": exc.status_code, "detail": exc.detail})
+        except Exception:
+            session.pending = session.pending or previous_pending
+            log.exception("streamed chat failed")
+            emit({"type": "error", "status": 500, "detail": "The request failed. Please try again."})
+
+    async def events():
+        task = asyncio.create_task(run())
+        try:
+            yield json.dumps({"type": "session", "session_id": req.session_id}) + "\n"
+            while True:
+                event = await queue.get()
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+                if event["type"] in {"result", "error"}:
+                    break
+        finally:
+            if not task.done():
+                task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    return StreamingResponse(events(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None) -> dict:
+    def step(id: str, label: str, state: str = "running") -> None:
+        if progress:
+            progress({"type": "step", "id": id, "label": label, "state": state})
+
     session_id = req.session_id or uuid.uuid4().hex
     session = _session(session_id)
     consumed: Pending | None = None  # restored if the run fails, so the user can answer again
 
-    # 1. Work out the request frame. Nothing below awaits before the open question is consumed,
-    #    so a double click or a stale option cannot start a second analysis.
+    # Consume an open question before any await: stale/double option replies cannot run twice.
+    pending = session.pending
     if req.reply:
-        pending = session.pending
         if pending is None or pending.clarification.id != req.reply.clarification_id:
             raise HTTPException(409, detail=STALE_REPLY)
-        session.pending, consumed = None, pending
-        scope = _scope()
-        try:
+    session.pending, consumed = None, pending
+    step("scope", "Checking available data")
+    scope = await run_in_threadpool(_scope)
+    step("scope", "Checking available data", "completed")
+    step("understanding", "Understanding your request")
+    try:
+        if req.reply and req.reply.option_id != "other":
             frame, _ = apply_option(pending, req.reply.option_id, scope, req.reply.text,
                                     req.reply.start_date, req.reply.end_date)
-        except ReplyProblem as exc:
-            return _ask_again(session_id, session, pending, str(exc))
-    else:
-        text = (req.message or "").strip()
-        pending, session.pending, frame = session.pending, None, None
-        scope = _scope()
-        if pending and text_answers_pending(pending, text):
-            consumed = pending
-            try:
-                frame = answer_with_text(pending, text, scope)
-            except ReplyProblem as exc:
-                return _ask_again(session_id, session, pending, str(exc))
-        if frame is None:  # a new request (an open question, if any, is dropped)
-            frame = Frame.from_text(text, scope, session.last_frame if is_follow_up(text) else None)
-            if frame.period and (problem := period_problem(frame.period, scope)):
-                frame.period = None
-                return _ask(session_id, session, backend_question(frame, scope, {"period"}, problem, "period"), frame)
+        else:
+            text = ((req.reply.text if req.reply else req.message) or "").strip()
+            if not text and pending:
+                raise ReplyProblem(labels(pending.frame.language)["missing_answer"])
+            frame, _ = await interpret_request(text, scope, app.state.model, app.state.model_settings,
+                                               session.last_frame, pending, force_reply=bool(req.reply),
+                                               multilingual=app.state.settings.enable_multilingual)
+    except ReplyProblem as exc:
+        note = str(exc)
+        if pending.clarification.slot == "period" and any(w in note for w in ("date", "range", "readings")):
+            note = period_note(pending.frame.language, note, scope)
+        return _ask_again(session_id, session, pending, note)
+    except UnsupportedLanguage as exc:
+        session.pending = consumed
+        raise HTTPException(422, detail=str(exc)) from None
+    except (ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded, ValueError) as exc:
+        session.pending = consumed
+        log.warning("request interpretation failed: %s", type(exc).__name__)
+        raise HTTPException(502, detail="The request could not be understood reliably. Please rephrase it.") from None
+
+    step("understanding", "Understanding your request", "completed")
+    # All languages reach this same gate. Missing extraction is never an analysis default.
+    if frame.period and (problem := period_problem(frame.period, scope)):
+        frame.period = None
+        return _ask(session_id, session, backend_question(frame, scope, {"period"},
+                    period_note(frame.language, problem, scope), "period"), frame)
+    if frame.missing():
+        return _ask(session_id, session, backend_question(frame, scope, note=frame.clarification_note), frame)
 
     # 2. Run the agent: it answers, or asks about one missing detail.
     evidence = Evidence()
     tools = AirQualityTools(app.state.repo, app.state.settings, evidence, frame=frame, scope=scope)
-    deps = AgentDeps(tools=tools, frame=frame, scope=scope)
+    deps = AgentDeps(tools=tools, frame=frame, scope=scope, progress=progress)
+    step("analysis", "Thinking")
     try:
         result = await agent.run(
             frame.prompt(scope),
