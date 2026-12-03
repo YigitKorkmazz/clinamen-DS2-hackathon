@@ -363,8 +363,8 @@ class AirQualityTools:
         rows = analysis.ranking_rows(ranking)
         for row in rows:
             row["sensor_name"] = names[row["sensor_id"]]
-        facts = self._ranking_facts(key, period, ranking, names, summaries)
         incomplete = self._read_incomplete(source)
+        facts = self._ranking_facts(key, period, ranking, names, summaries, read_incomplete=bool(incomplete))
         if incomplete:
             facts.insert(0, incomplete)
         if not rows:
@@ -383,6 +383,8 @@ class AirQualityTools:
             hourly = rank_by == "highest_hourly" and end - start <= timedelta(days=HOURLY_PEAK_CHART_MAX_DAYS)
             self._chart(key, start, end, chart_input, force_hourly=hourly)
         self._facts(facts)
+        if incomplete and ranking["comparison_is_complete"]:
+            del ranking["comparison_is_complete"]  # nothing is known to be complete after a partial read
         return {
             "period": period,
             **ranking,
@@ -522,6 +524,7 @@ class AirQualityTools:
             return f"{r['district']} {r['value']} {unit} ({who}, {r['completeness_percent']}% of hours)"
 
         measure = "the single highest hourly value" if rank_by == "highest_hourly" else "period average"
+        incomplete = self._read_incomplete(source)
         facts = [f"Ranking of districts by {measure}, {name}, {span}: "
                  + "; ".join(f"{i}. {describe(r)}" for i, r in enumerate(out_rows, 1)) + "."
                  if out_rows else f"No district has {name} readings from {span}, so no comparison is possible."]
@@ -531,7 +534,7 @@ class AirQualityTools:
             facts.append("The comparison is NOT complete: " + ", ".join(weak + without_data)
                          + " have readings for fewer than 75% of the hours, so their district's place is uncertain.")
             self.evidence.warn(self._text("district_incomplete", sensors=", ".join(weak + without_data)))
-        elif out_rows:
+        elif out_rows and not incomplete:
             facts.append("The comparison is complete: every sensor used has readings for at least 75% of the hours.")
         if no_sensor:
             facts.append(f"Districts with no air sensor measuring {name}: {', '.join(no_sensor)}. "
@@ -545,7 +548,6 @@ class AirQualityTools:
         for s in placed:  # limit checks, sensor by sensor
             if summaries[s.id]["status"] == "ok":
                 facts.extend(f for f in analysis.summary_facts(s.name, summaries[s.id])[3:] if not f.startswith("Days with"))
-        incomplete = self._read_incomplete(source)
         if incomplete:
             facts.insert(0, incomplete)
         if chart_input:
@@ -556,7 +558,8 @@ class AirQualityTools:
             "ranked_by": rank_by,
             "districts": out_rows,
             "districts_without_sensor": no_sensor,
-            "district_comparison_complete": not weak and not without_data,
+            **({} if incomplete and not weak and not without_data
+               else {"district_comparison_complete": not weak and not without_data}),
             "facts": facts,
             "pollutant_info": self._info(key),
             **({"data_read_incomplete": True} if incomplete else {}),
@@ -648,7 +651,7 @@ class AirQualityTools:
             title=self._text("chart_traffic_hourly" if hourly else "chart_traffic_daily"),
             unit=self._text("unit_vehicles"), granularity="hour" if hourly else "day", series=series))
 
-    def _ranking_facts(self, key, period, ranking, names, summaries) -> list[str]:
+    def _ranking_facts(self, key, period, ranking, names, summaries, read_incomplete: bool = False) -> list[str]:
         unit = self.limits["pollutants"][key]["unit"]
         name = self.limits["pollutants"][key]["name"]
         span = f"{period['start']} to {period['end']} ({period['days']} days)"
@@ -677,7 +680,9 @@ class AirQualityTools:
                 + "."
             ]
         if ranking["comparison_is_complete"]:
-            facts.append("The comparison is complete: every sensor has readings for at least 75% of the hours.")
+            # "complete" next to the partial-read warning would contradict it
+            if not read_incomplete:
+                facts.append("The comparison is complete: every sensor has readings for at least 75% of the hours.")
         else:
             weak = ranking["sensors_with_low_completeness"] + ranking["sensors_without_data"]
             facts.append(

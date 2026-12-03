@@ -27,7 +27,7 @@ from app.answer_check import requested_pollutants
 from app.repository import POLLUTANTS, Sensor, fold
 from app.evidence_text import pollutant_name
 from app.timeutil import cet_date
-from app.localization import Language, labels, ui_text
+from app.localization import Language, PeriodProblem, ReplyText, labels, ui_text
 
 Slot = Literal["period", "metric", "pollutant", "sensor"]
 Metric = Literal["period_average", "highest_hourly"]
@@ -251,6 +251,9 @@ class Period(BaseModel):
                 return labels(language)["latest_week" if self.weeks_back == 0 else "previous_week"] + dates
             if span:
                 return f"{span[0]} → {span[1]}"
+            if self.weeks_back is not None:
+                return ui_text(language, "weeks_ago", weeks=str(self.weeks_back))
+            return f"{self.start} → {self.end}"
         if self.weeks_back == 0:
             return "the most recent 7 days with data" + dates
         if self.weeks_back == 1:
@@ -289,27 +292,31 @@ def parse_period(text: str, scope: DataScope | None, base: Period | None = None)
     return None
 
 
-def period_problem(period: Period, scope: DataScope | None) -> str | None:
+def period_problem(period: Period, scope: DataScope | None) -> PeriodProblem | None:
     """Why a period cannot be analysed, in words for the user (None if it can)."""
+    covers = {"first": scope.first, "last": scope.last} if scope else {}
     if period.weeks_back is not None:
         if period.weeks_back < 0 or period.weeks_back > 52:
-            return "Please choose a week within the last year of data."
+            return PeriodProblem("week_range", "Please choose a week within the last year of data.")
         span = period.dates(scope)
         if span and scope and scope.first and span[1] < scope.first:
-            return f"There are no readings that far back: the data covers {scope.first} to {scope.last}."
+            return PeriodProblem("too_far_back",
+                                 f"There are no readings that far back: the data covers {scope.first} to {scope.last}.", **covers)
         return None
     if not period.start or not period.end:
-        return "Please give both a start date and an end date."
+        return PeriodProblem("both_dates", "Please give both a start date and an end date.")
     if period.end < period.start:
-        return f"The end date ({period.end}) is before the start date ({period.start}). Please choose the dates again."
+        return PeriodProblem("reversed",
+                             f"The end date ({period.end}) is before the start date ({period.start}). Please choose the dates again.",
+                             start=period.start, end=period.end)
     days = (period.end - period.start).days + 1
     if days > MAX_PERIOD_DAYS:
-        return (
-            f"That range has {days} days; I can analyse at most {MAX_PERIOD_DAYS} days at a time. "
-            "Please choose a shorter range."
-        )
+        return PeriodProblem("too_long",
+                             f"That range has {days} days; I can analyse at most {MAX_PERIOD_DAYS} days at a time. "
+                             "Please choose a shorter range.", days=days, max=MAX_PERIOD_DAYS)
     if scope and scope.first and scope.last and (period.end < scope.first or period.start > scope.last):
-        return f"There are no readings in that range: the data covers {scope.first} to {scope.last}."
+        return PeriodProblem("outside",
+                             f"There are no readings in that range: the data covers {scope.first} to {scope.last}.", **covers)
     return None
 
 
@@ -591,7 +598,8 @@ class Pending:
 
 
 class ReplyProblem(Exception):
-    """A reply that cannot be used as given; the message is for the user."""
+    """A reply that cannot be used as given; the message is for the user. Pass a ReplyText or
+    PeriodProblem so it can be shown in the user's language (see localization.reply_note)."""
 
 
 def apply_option(pending: Pending, option_id: str, scope: DataScope | None, text: str | None = None,
@@ -600,11 +608,11 @@ def apply_option(pending: Pending, option_id: str, scope: DataScope | None, text
     clar, frame = pending.clarification, pending.frame.model_copy(deep=True)
     option = next((o for o in clar.options if o.id == option_id), None)
     if option is None:
-        raise ReplyProblem("That option does not belong to this question.")
+        raise ReplyProblem(ReplyText("wrong_option", "That option does not belong to this question."))
     if option.id == OTHER:
         text = (text or "").strip()
         if not text:
-            raise ReplyProblem("Please type your answer.")
+            raise ReplyProblem(ReplyText("missing_answer", "Please type your answer."))
         return answer_with_text(pending, text, scope), text
     slot = clar.slot
     if slot == "period":
@@ -612,7 +620,7 @@ def apply_option(pending: Pending, option_id: str, scope: DataScope | None, text
             try:
                 start, end = date.fromisoformat(str(start_date)), date.fromisoformat(str(end_date))
             except ValueError:
-                raise ReplyProblem("Please give both dates as YYYY-MM-DD.") from None
+                raise ReplyProblem(ReplyText("missing_dates", "Please give both dates as YYYY-MM-DD.")) from None
             period = Period(start=start, end=end)
             shown = f"{start} to {end}"
         else:

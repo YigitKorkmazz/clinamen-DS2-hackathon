@@ -12,8 +12,8 @@
   // A value is a string, or {one, two, few, many, other} chosen by Intl.PluralRules
   // with vars.n. {name} placeholders are filled by i18n(); callers escape the result.
   // Answers, follow-ups and clarification texts come localized from the server.
-  const LANGS = ["en", "sl", "hu", "de", "it", "fr", "tr"];
-  const NATIVE = { en: "English", sl: "Slovenščina", hu: "Magyar", de: "Deutsch", it: "Italiano", fr: "Français", tr: "Türkçe" };
+  const LANGS = ["en", "sl", "hu", "de", "it", "fr", "tr", "el", "ro"];
+  const NATIVE = { en: "English", sl: "Slovenščina", hu: "Magyar", de: "Deutsch", it: "Italiano", fr: "Français", tr: "Türkçe", el: "Ελληνικά", ro: "Română" };
   const LANG_STORE = "clinamen.language.v1";
   const STRINGS = {
     en: {
@@ -667,6 +667,195 @@
       mapOpenOsm: "OpenStreetMap'te aç",
       mapAttribution: "{osm} katkıda bulunanlar",
     },
+    el: {
+      langLabel: "Γλώσσα",
+      sidebar: "Συνομιλίες",
+      closeHistory: "Κλείσιμο ιστορικού συνομιλιών",
+      openHistory: "Άνοιγμα ιστορικού συνομιλιών",
+      newChat: "Νέα συνομιλία",
+      historyNav: "Ιστορικό συνομιλιών",
+      recent: "Πρόσφατες",
+      historyEmpty: "Οι συνομιλίες σας θα αποθηκεύονται εδώ, σε αυτή τη συσκευή.",
+      newConversation: "Νέα συνομιλία",
+      eyebrow: "Murska Sobota · Pomurje",
+      welcomeTitle: "Πώς είναι ο αέρας<br><em>εκεί που ζείτε;</em>",
+      ledeMany: "Ρωτήστε με δικά σας λόγια, σε μία από αυτές τις γλώσσες: {languages}.",
+      ledeOne: "Ρωτήστε με δικά σας λόγια (γλώσσα: {language}).",
+      ledeAny: "Ρωτήστε με δικά σας λόγια, στη γλώσσα σας.",
+      ledeTail: "Κάθε απάντηση υπολογίζεται από τα δεδομένα των αισθητήρων του πιλοτικού έργου και δείχνει από πού προέρχονται οι αριθμοί της.",
+      suggestions: [
+        "Ποιος αισθητήρας είχε το υψηλότερο PM10 την πιο πρόσφατη εβδομάδα;",
+        "Ήταν πρόσφατα ο αέρας στη Rakičan εντός των ορίων της ΕΕ;",
+        "Συγκρίνετε το NO2 σε όλους τους αισθητήρες από 2026-11-08 έως 2026-11-14",
+        "Πού ήταν χειρότερος ο αέρας την πιο πρόσφατη εβδομάδα;",
+      ],
+      inputLabel: "Η ερώτησή σας",
+      placeholder: "Ρωτήστε για την ποιότητα του αέρα…",
+      placeholderChoose: "Διαλέξτε μια επιλογή παραπάνω ή γράψτε την απάντησή σας…",
+      send: "Αποστολή",
+      deleteChat: "Διαγραφή συνομιλίας",
+      deleteNamed: "Διαγραφή «{title}»",
+      confirmDelete: "Να διαγραφεί η συνομιλία «{title}»; Η ενέργεια δεν αναιρείται.",
+      from: "Από",
+      to: "Έως",
+      continue: "Συνέχεια",
+      yourAnswer: "Η απάντησή σας",
+      chooseHint: "Διαλέξτε μια επιλογή ή γράψτε την απάντησή σας παρακάτω.",
+      dataRange: "Διαθέσιμα δεδομένα",
+      missingDates: "Επιλέξτε και τις δύο ημερομηνίες.",
+      reversedDates: "Η ημερομηνία λήξης είναι πριν από την ημερομηνία έναρξης.",
+      missingAnswer: "Πληκτρολογήστε την απάντησή σας.",
+      dateRangeShown: "{start} – {end}",
+      dataNotes: "Σημειώσεις για τα δεδομένα",
+      suggestedNext: "Προτεινόμενες επόμενες ερωτήσεις",
+      exploreFurther: "Εξερευνήστε περισσότερο",
+      choicePeriod: "Περίοδος",
+      choiceMetric: "Κατάταξη κατά",
+      choicePollutant: "Ρύπος",
+      choiceSensor: "Αισθητήρας",
+      thinking: "Σκέφτομαι",
+      agentActivity: "Δραστηριότητα του βοηθού",
+      stepDone: "Ολοκληρώθηκε",
+      stepError: "Χρειάζεται προσοχή",
+      stepStopped: "Διακόπηκε",
+      stepRunning: "Σε εξέλιξη",
+      noValues: "Δεν υπάρχουν τιμές για γράφημα.",
+      chartLabel: { one: "{title} για {n} αισθητήρα", other: "{title} για {n} αισθητήρες" },
+      analysisDetails: "Λεπτομέρειες ανάλυσης",
+      computedFacts: "Υπολογισμένα στοιχεία",
+      sensors: "Αισθητήρες",
+      colId: "Κωδικός",
+      colName: "Όνομα",
+      colArea: "Περιοχή",
+      dataSources: "Πηγές δεδομένων",
+      colDataset: "Σύνολο δεδομένων",
+      colRecords: "Εγγραφές",
+      recordsOf: "{records} από {total}",
+      partial: "μερικό",
+      fetched: "λήψη {time}",
+      answerChecks: "Έλεγχοι απάντησης",
+      answerChecksNote: "Το πρώτο προσχέδιο αυτής της απάντησης δεν πέρασε αυτούς τους ελέγχους και ξαναγράφτηκε:",
+      agentSteps: "Βήματα του βοηθού",
+      activity: "Δραστηριότητα",
+      dataBehind: "Τα δεδομένα πίσω από την απάντηση",
+      detailsSummary: { one: "Λεπτομέρειες δεδομένων και βοηθού · {n} πηγή", other: "Λεπτομέρειες δεδομένων και βοηθού · {n} πηγές" },
+      noSources: "Δεν χρησιμοποιήθηκαν πηγές δεδομένων.",
+      errServerStatus: "Ο διακομιστής απάντησε με κωδικό {status}.",
+      errRequestFailed: "Το αίτημα απέτυχε.",
+      errConnectionEnded: "Η σύνδεση διακόπηκε πριν φτάσει απάντηση.",
+      errWrapped: "Κάτι πήγε στραβά: {message} Μπορείτε να δοκιμάσετε ξανά.",
+      mapUnavailable: "Οι θέσεις των αισθητήρων δεν είναι διαθέσιμες: δεν δόθηκαν έγκυρες συντεταγμένες.",
+      mapOpenStreet: "{name} – άνοιγμα του οδικού χάρτη σε νέα καρτέλα",
+      mapTitle: "Θέσεις αισθητήρων",
+      mapCaption: "Επιλέξτε έναν δείκτη για λεπτομέρειες. Οι σύνδεσμοι των αισθητήρων ανοίγουν τον οδικό χάρτη σε νέα καρτέλα.",
+      mapRegion: { one: "Οδικός χάρτης με {n} αισθητήρα", other: "Οδικός χάρτης με {n} αισθητήρες" },
+      mapLegend: "Αισθητήρες στον χάρτη",
+      mapMissing: {
+        one: "{n} αισθητήρας δεν έχει έγκυρες συντεταγμένες και δεν εμφανίζεται στον χάρτη.",
+        other: "{n} αισθητήρες δεν έχουν έγκυρες συντεταγμένες και δεν εμφανίζονται στον χάρτη.",
+      },
+      mapLoadFailed: "Ο οδικός χάρτης δεν φορτώθηκε. Μπορείτε ακόμη να ανοίξετε τους αισθητήρες από τους συνδέσμους παρακάτω.",
+      mapMarker: "{name} – λεπτομέρειες αισθητήρα",
+      mapOpenOsm: "Άνοιγμα στο OpenStreetMap",
+      mapAttribution: "συντελεστές του {osm}",
+    },
+    ro: {
+      langLabel: "Limbă",
+      sidebar: "Conversații",
+      closeHistory: "Închide istoricul conversațiilor",
+      openHistory: "Deschide istoricul conversațiilor",
+      newChat: "Conversație nouă",
+      historyNav: "Istoricul conversațiilor",
+      recent: "Recente",
+      historyEmpty: "Conversațiile dumneavoastră vor fi păstrate aici, pe acest dispozitiv.",
+      newConversation: "Conversație nouă",
+      eyebrow: "Murska Sobota · Pomurje",
+      welcomeTitle: "Cum este aerul<br><em>acolo unde locuiți?</em>",
+      ledeMany: "Întrebați cu propriile cuvinte, în oricare dintre aceste limbi: {languages}.",
+      ledeOne: "Întrebați cu propriile cuvinte (limba: {language}).",
+      ledeAny: "Întrebați cu propriile cuvinte, în limba dumneavoastră.",
+      ledeTail: "Fiecare răspuns este calculat din datele senzorilor proiectului-pilot și arată de unde provin cifrele.",
+      suggestions: [
+        "Care senzor a avut cel mai mare PM10 în cea mai recentă săptămână?",
+        "A fost recent aerul din Rakičan în limitele UE?",
+        "Comparați NO2 la toți senzorii între 2026-11-08 și 2026-11-14",
+        "Unde a fost aerul cel mai poluat în cea mai recentă săptămână?",
+      ],
+      inputLabel: "Întrebarea dumneavoastră",
+      placeholder: "Întrebați despre calitatea aerului…",
+      placeholderChoose: "Alegeți o opțiune de mai sus sau scrieți răspunsul…",
+      send: "Trimite",
+      deleteChat: "Șterge conversația",
+      deleteNamed: "Șterge „{title}”",
+      confirmDelete: "Ștergeți „{title}”? Acțiunea nu poate fi anulată.",
+      from: "De la",
+      to: "Până la",
+      continue: "Continuă",
+      yourAnswer: "Răspunsul dumneavoastră",
+      chooseHint: "Alegeți o opțiune sau scrieți răspunsul mai jos.",
+      dataRange: "Date disponibile",
+      missingDates: "Alegeți ambele date.",
+      reversedDates: "Data de sfârșit este înaintea datei de început.",
+      missingAnswer: "Scrieți răspunsul.",
+      dateRangeShown: "{start} – {end}",
+      dataNotes: "Note despre date",
+      suggestedNext: "Întrebări sugerate în continuare",
+      exploreFurther: "Explorați mai departe",
+      choicePeriod: "Perioada",
+      choiceMetric: "Ordonat după",
+      choicePollutant: "Poluant",
+      choiceSensor: "Senzor",
+      thinking: "Mă gândesc",
+      agentActivity: "Activitatea asistentului",
+      stepDone: "Gata",
+      stepError: "Necesită atenție",
+      stepStopped: "Oprit",
+      stepRunning: "În curs",
+      noValues: "Nu există valori de reprezentat.",
+      chartLabel: { one: "{title} pentru {n} senzor", few: "{title} pentru {n} senzori", other: "{title} pentru {n} de senzori" },
+      analysisDetails: "Detaliile analizei",
+      computedFacts: "Date calculate",
+      sensors: "Senzori",
+      colId: "ID",
+      colName: "Nume",
+      colArea: "Zonă",
+      dataSources: "Surse de date",
+      colDataset: "Set de date",
+      colRecords: "Înregistrări",
+      recordsOf: "{records} din {total}",
+      partial: "parțial",
+      fetched: "preluat la {time}",
+      answerChecks: "Verificări ale răspunsului",
+      answerChecksNote: "Prima variantă a acestui răspuns nu a trecut aceste verificări și a fost rescrisă:",
+      agentSteps: "Pașii asistentului",
+      activity: "Activitate",
+      dataBehind: "Datele din spatele răspunsului",
+      detailsSummary: {
+        one: "Detalii despre date și asistent · {n} sursă",
+        few: "Detalii despre date și asistent · {n} surse",
+        other: "Detalii despre date și asistent · {n} de surse",
+      },
+      noSources: "Nu au fost folosite surse de date.",
+      errServerStatus: "Serverul a răspuns cu codul {status}.",
+      errRequestFailed: "Cererea a eșuat.",
+      errConnectionEnded: "Conexiunea s-a închis înainte să sosească un răspuns.",
+      errWrapped: "Ceva nu a mers bine: {message} Puteți încerca din nou.",
+      mapUnavailable: "Pozițiile senzorilor nu sunt disponibile: nu s-au furnizat coordonate valide.",
+      mapOpenStreet: "{name} – deschide harta stradală într-o filă nouă",
+      mapTitle: "Pozițiile senzorilor",
+      mapCaption: "Selectați un marcator pentru detalii. Linkurile senzorilor deschid harta stradală într-o filă nouă.",
+      mapRegion: { one: "Hartă stradală cu {n} senzor", few: "Hartă stradală cu {n} senzori", other: "Hartă stradală cu {n} de senzori" },
+      mapLegend: "Senzorii de pe hartă",
+      mapMissing: {
+        one: "{n} senzor nu are coordonate valide și nu apare pe hartă.",
+        few: "{n} senzori nu au coordonate valide și nu apar pe hartă.",
+        other: "{n} de senzori nu au coordonate valide și nu apar pe hartă.",
+      },
+      mapLoadFailed: "Harta stradală nu s-a putut încărca. Puteți deschide totuși senzorii prin linkurile de mai jos.",
+      mapMarker: "{name} – detalii despre senzor",
+      mapOpenOsm: "Deschide în OpenStreetMap",
+      mapAttribution: "contributorii {osm}",
+    },
   };
 
   let available = LANGS.slice(); // provisional until api/health answers
@@ -885,15 +1074,19 @@
       else if (t.error) body = `<p>${esc(t.error)}</p>`;
       else if (t.clar) body = renderQuestion(t, i, i === open && !busy);
       else body = renderText(t.a);
+      // Text the server wrote is in the conversation's language, which may differ from the page's.
+      const said = t.pending || t.error ? null : t.clar?.language || t.lang;
+      const mark = said ? ` lang="${esc(said)}"` : "";
+      if (mark) body = `<div${mark}>${body}</div>`;
       const ev = t.evidence;
       // Data notes are written by the code that fetched the data, not by the model.
       const notes = ev && !t.pending && ev.warnings.length
-        ? `<ul class="answer-notes" aria-label="${esc(i18n("dataNotes"))}">${ev.warnings.map((w) => `<li>${icon.alert}<span>${esc(w)}</span></li>`).join("")}</ul>` : "";
+        ? `<ul class="answer-notes" aria-label="${esc(i18n("dataNotes"))}">${ev.warnings.map((w) => `<li>${icon.alert}<span${mark}>${esc(w)}</span></li>`).join("")}</ul>` : "";
       const data = ev && !t.pending ? renderEvidence(t) : "";
       const agentFresh = fresh || (t.arrived ? " new" : "");
       const followUps = !t.pending && !t.error && !t.clar && t.followUps?.length
         ? `<div class="follow-ups" role="group" aria-label="${esc(i18n("suggestedNext"))}"><p>${esc(i18n("exploreFurther"))}</p>${t.followUps.map((q, j) =>
-          `<button type="button" class="follow-up" data-follow-turn="${i}" data-follow-index="${j}" title="${esc(q.message)}"${busy ? " disabled" : ""}>${esc(q.label)}<span aria-hidden="true">↗</span></button>`).join("")}</div>` : "";
+          `<button type="button" class="follow-up" data-follow-turn="${i}" data-follow-index="${j}" title="${esc(q.message)}"${mark}${busy ? " disabled" : ""}>${esc(q.label)}<span aria-hidden="true">↗</span></button>`).join("")}</div>` : "";
       return user + `<li class="msg agent${agentFresh}${t.error ? " error" : ""}${t.clar ? " clarify" : ""}"><div class="avatar" aria-hidden="true">${icon.swerve}</div><div class="answer">${body}${notes}${data}${followUps}</div></li>`;
     }).join("");
     window.SensorMap?.mount($("messages"));
@@ -1063,7 +1256,7 @@
       chat.sessionId = body.session_id;
       chat.turns.forEach((t) => { if (t !== turn && isOpen(t)) t.closed = true; }); // the server keeps one open question
       if (body.type === "clarification") turn.clar = body.clarification;
-      else { turn.a = body.answer; turn.evidence = body.evidence; turn.settled = body.settled || null; turn.fallback = !!(body.meta && body.meta.fallback); turn.followUps = body.follow_ups || []; }
+      else { turn.a = body.answer; turn.lang = body.language || null; turn.evidence = body.evidence; turn.settled = body.settled || null; turn.fallback = !!(body.meta && body.meta.fallback); turn.followUps = body.follow_ups || []; }
     } catch (err) {
       if (stale && source) { // an old option: nothing was run, so do not leave a turn for it
         chat.turns.splice(chat.turns.indexOf(turn), 1);

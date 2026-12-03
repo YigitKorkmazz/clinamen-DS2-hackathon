@@ -1,4 +1,4 @@
-"""Exercise the running app with a real model: seven languages, choices, Other, follow-ups.
+"""Exercise the running app with a real model: nine languages, choices, Other, follow-ups.
 
     uv run python scripts/live_multilingual_eval.py --url http://localhost:8080
 
@@ -21,6 +21,8 @@ QUESTIONS = {
     "it": "Quale sensore ha registrato il PM10 più alto?",
     "fr": "Quel capteur a mesuré le PM10 le plus élevé ?",
     "tr": "En yüksek PM10 hangi sensörde?",
+    "el": "Ποιος αισθητήρας είχε το υψηλότερο PM10;",
+    "ro": "Care senzor a avut cel mai mare PM10?",
 }
 
 
