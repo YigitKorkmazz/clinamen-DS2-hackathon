@@ -1,4 +1,4 @@
-"""Exercise the running app with a real model: six languages, choices, Other, follow-ups.
+"""Exercise the running app with a real model: seven languages, choices, Other, follow-ups.
 
     uv run python scripts/live_multilingual_eval.py --url http://localhost:8080
 
@@ -16,6 +16,7 @@ from pathlib import Path
 QUESTIONS = {
     "en": "Which sensor had the highest PM10?",
     "sl": "Kateri senzor je imel najvišji PM10?",
+    "hu": "Melyik szenzornál volt a legmagasabb a PM10?",
     "de": "Welcher Sensor hatte den höchsten PM10-Wert?",
     "it": "Quale sensore ha registrato il PM10 più alto?",
     "fr": "Quel capteur a mesuré le PM10 le plus élevé ?",

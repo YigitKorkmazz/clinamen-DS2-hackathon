@@ -48,7 +48,9 @@ class Settings(BaseSettings):
         if self.llm_provider == "azure":
             return self.azure_openai_deployment or self.llm_model
         return self.llm_model
-    enable_multilingual: bool = False  # experimental; the supported hackathon demo is English
+    # Understand and answer in every language in localization.LANGUAGES (needs a capable model;
+    # the local 8B model is unreliable outside English). False: English only.
+    enable_multilingual: bool = True
 
     # Data access. The hackathon guide sends the token as-is ("Authorization: <token>");
     # set AUTH_SCHEME=Bearer only if an endpoint turns out to need it.

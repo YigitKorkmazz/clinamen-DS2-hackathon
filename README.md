@@ -76,7 +76,7 @@ More example questions:
 - `And the week before that?`
 - `What was the PM2.5 average at the Rakičan sensor?`
 
-**English is the supported demo language.** The interface asks for English input; detected non-English requests are rejected before analysis. Experimental multilingual mode is disabled by default.
+**Seven languages:** English, Slovenian, Hungarian, German, Italian, French and Turkish. Users write in any of them and get questions, answers, follow-up suggestions and data notes in the same language; the page has a language picker for its own text. Other languages are refused politely before any analysis. Set `ENABLE_MULTILINGUAL=false` for English only (recommended with the local 8B model).
 
 ## Architecture
 
@@ -140,9 +140,9 @@ The English demo uses structured model interpretation followed by backend valida
 
 Independent requests start fresh. Explicit follow-ups can retain earlier choices. If the model cannot establish a continuation, it is instructed to start a new request and ask for missing details. Interpretation errors preserve the pending question so the user can retry. The selected parameters appear below each completed answer.
 
-Natural-language understanding still depends on the selected model; matching a quote and validating a schema cannot prove the semantic interpretation is correct. Requests can be rephrased or corrected through follow-ups. Clarification labels are localized; computed facts and some data-layer diagnostics remain in English.
+Natural-language understanding still depends on the selected model; matching a quote and validating a schema cannot prove the semantic interpretation is correct. Requests can be rephrased or corrected through follow-ups. Clarifications, progress steps, errors, data notes, chart titles and follow-ups are localized; the computed facts in the details panel stay in English, because the answer checks compare against them.
 
-An opt-in experiment supports English, Slovenian, German, Italian, French and Turkish labels. Set `ENABLE_MULTILINGUAL=true` and restart to enable it. This adds a separate meaning-preserving English normalization call before structured extraction. Translation is checked for changed numeric tokens and ISO dates. Language detection and interpretation quality are model-dependent; the local 8B model has shown inconsistencies, so this mode is not the supported hackathon demo.
+Multilingual mode (on by default) adds a separate meaning-preserving English normalization call before structured extraction. Translation is checked for changed numeric tokens and ISO dates. Language detection and interpretation quality are model-dependent: it works well with gpt-5.4 on Azure, while the local 8B model has shown inconsistencies.
 
 ## Sample data
 
@@ -186,7 +186,7 @@ If the file already exists, edit it directly. Restart the app after changing set
 | `AZURE_OPENAI_REASONING_EFFORT` | `low` | Reasoning effort used for interpretation and answers. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Local model API URL. |
 | `LLM_MAX_TOKENS` | `4000` | Model response token limit. |
-| `ENABLE_MULTILINGUAL` | `false` | Experimental multilingual normalization and clarification; keep disabled for the supported English demo. |
+| `ENABLE_MULTILINGUAL` | `true` | Understand and answer in English, Slovenian, Hungarian, German, Italian, French and Turkish. `false`: English only. |
 | `PAGE_SIZE` | `200` | Requested dataset page size. |
 | `MAX_PAGES` | `25` | Maximum pages per fetch. |
 | `CACHE_TTL_SECONDS` | `900` | Connector response cache lifetime. |

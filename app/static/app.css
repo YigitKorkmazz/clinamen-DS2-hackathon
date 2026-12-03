@@ -112,6 +112,12 @@ svg { display: block; }
   flex: 1; margin: 0; font-family: var(--serif); font-weight: 450; font-size: 18px; letter-spacing: -.005em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.lang-select {
+  flex: none; max-width: 9.5em; min-height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer;
+}
+.lang-select:hover { border-color: var(--teal); }
+.lang-select[hidden] { display: none; }
 .icon-btn { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; }
 .icon-btn rect { fill: none; stroke: currentColor; stroke-width: 1.6; }
 .icon-btn svg { width: 20px; height: 20px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; fill: none; }

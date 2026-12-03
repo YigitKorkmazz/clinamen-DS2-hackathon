@@ -12,7 +12,7 @@ from app.clarify import Frame, Period, answer_with_text, is_follow_up, text_answ
 
 @pytest.fixture
 def scripted_interpretation(monkeypatch):
-    async def understand(text, scope, model, settings, previous=None, pending=None, force_reply=False, multilingual=False):
+    async def understand(text, scope, model, settings, previous=None, pending=None, force_reply=False, multilingual=False, ui_language=None):
         if pending and (force_reply or text_answers_pending(pending, text)):
             frame = answer_with_text(pending, text, scope)
             if text == "whatever is newest":

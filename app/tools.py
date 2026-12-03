@@ -20,6 +20,7 @@ from app import analysis
 from app.config import Settings
 from app.connector import DataSourceError
 from app.datasets import DatasetNotConfigured
+from app import evidence_text
 from app.clarify import SLOT_NAMES, DataScope, Frame
 from app.provenance import ChartSeries, ChartSpec, Evidence
 from app.repository import AirQualityRepository, Sensor, fold, normalize_pollutant
@@ -259,7 +260,8 @@ class AirQualityTools:
         facts = analysis.summary_facts(sensor.name, summary)
         if summary["status"] == "no_data":
             facts.append(self._coverage_fact())
-            self.evidence.warn(f"{sensor.name} has no {summary['pollutant']} readings in this period.")
+            self.evidence.warn(self._text("no_readings", sensor=sensor.name,
+                                          pollutant=evidence_text.pollutant_name(self._lang, key, summary["pollutant"])))
         else:
             self._note_completeness(sensor, summary)
             self._chart(key, start, end, [(sensor, series)])
@@ -301,20 +303,14 @@ class AirQualityTools:
             facts.append(self._coverage_fact())
         if not ranking["comparison_is_complete"]:
             weak = ranking["sensors_with_low_completeness"] + ranking["sensors_without_data"]
-            self.evidence.warn(
-                "Comparison is not complete: some sensors have too few readings ("
-                + ", ".join(names[sid] for sid in weak) + ")."
-            )
+            self.evidence.warn(self._text("incomplete_comparison", sensors=", ".join(names[sid] for sid in weak)))
         if chart_input:
             if len(chart_input) > MAX_CHART_SENSORS:
                 # Keep the winner visible even when it was last in the catalogue.
                 order = {row["sensor_id"]: i for i, row in enumerate(rows)}
                 chart_input.sort(key=lambda item: order[item[0].id])
                 chart_input = chart_input[:MAX_CHART_SENSORS]
-                self.evidence.warn(
-                    f"The chart shows the top {MAX_CHART_SENSORS} sensors by the selected measure; "
-                    f"the ranking includes all {len(sensors)} sensors."
-                )
+                self.evidence.warn(self._text("chart_top", shown=MAX_CHART_SENSORS, total=len(sensors)))
             # a ranking by single hourly values is only visible on an hourly chart
             hourly = rank_by == "highest_hourly" and end - start <= timedelta(days=HOURLY_PEAK_CHART_MAX_DAYS)
             self._chart(key, start, end, chart_input, force_hourly=hourly)
@@ -381,8 +377,16 @@ class AirQualityTools:
         except ToolError as exc:
             return {"error": str(exc)}
         except (DataSourceError, DatasetNotConfigured) as exc:
-            self.evidence.warn(f"Data could not be retrieved: {exc}")
+            self.evidence.warn(self._text("not_retrieved", error=exc))
             return {"error": f"Data could not be retrieved: {exc}"}
+
+    @property
+    def _lang(self) -> str:
+        """The user's language for text shown to the user (warnings, chart labels); never for facts."""
+        return evidence_text.lang_of(self.frame)
+
+    def _text(self, key: str, **values) -> str:
+        return evidence_text.text(self._lang, key, **values)
 
     def _facts(self, facts: list[str]) -> None:
         for f in facts:
@@ -478,15 +482,16 @@ class AirQualityTools:
     def _note_source(self, source) -> None:
         self.evidence.add_source(source)
         if source.truncated:
-            self.evidence.warn(
-                f"Only part of '{source.dataset}' was read ({source.records} of "
-                f"{source.total_available or 'unknown'} records); results may be incomplete."
-            )
+            if source.total_available:
+                self.evidence.warn(self._text("partial_read", dataset=source.dataset, records=source.records,
+                                              total=source.total_available))
+            else:
+                self.evidence.warn(self._text("partial_read_unknown", dataset=source.dataset, records=source.records))
 
     def _note_completeness(self, sensor: Sensor, summary: dict[str, Any]) -> None:
         pct = summary["completeness_percent"]
         if pct < analysis.COMPARABLE_COMPLETENESS * 100:
-            self.evidence.warn(f"{sensor.name} has readings for only {pct}% of the hours in the period.")
+            self.evidence.warn(self._text("low_completeness", sensor=sensor.name, pct=pct))
 
     def _chart(self, key: str, start: datetime, end: datetime, data: list[tuple[Sensor, list]], force_hourly: bool = False) -> None:
         info = self.limits["pollutants"][key]
@@ -496,12 +501,13 @@ class AirQualityTools:
         check = next((c for c in matching if c["in_force"] == "now"), matching[0] if matching else None)
         self.evidence.charts.append(
             ChartSpec(
-                title=f"{info['name']} - {'hourly values' if granularity == 'hour' else 'daily averages'}",
+                title=self._text("chart_hourly" if granularity == "hour" else "chart_daily",
+                                 name=evidence_text.pollutant_name(self._lang, key, info["name"])),
                 unit=info["unit"],
                 granularity=granularity,
                 series=[ChartSeries(name=s.name, points=analysis.chart_points(series, granularity, start, end)) for s, series in data],
                 limit_value=check["value"] if check else None,
-                limit_label=check["label"] if check else None,
+                limit_label=evidence_text.limit_label(self._lang, check["label"]) if check else None,
             )
         )
 
