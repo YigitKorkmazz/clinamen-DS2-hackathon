@@ -25,8 +25,9 @@ from pydantic import BaseModel, Field
 
 from app.answer_check import requested_pollutants
 from app.repository import POLLUTANTS, Sensor, fold
+from app.evidence_text import pollutant_name
 from app.timeutil import cet_date
-from app.localization import Language, labels
+from app.localization import Language, labels, ui_text
 
 Slot = Literal["period", "metric", "pollutant", "sensor"]
 Metric = Literal["period_average", "highest_hourly"]
@@ -36,6 +37,15 @@ MAX_PERIOD_DAYS = 62
 MAX_SENSOR_OPTIONS = 8
 
 POLLUTANT_LABELS = {"pm10": "PM10", "pm25": "PM2.5", "no2": "NO₂ (nitrogen dioxide)", "o3": "O₃ (ozone)", "pm1": "PM1"}
+
+
+def pollutant_label(key: str, language: str = "en") -> str:
+    """The pollutant as shown to the user: the code, with its name in the user's language."""
+    if language == "en" or key not in POLLUTANT_LABELS:
+        return POLLUTANT_LABELS.get(key, key)
+    return pollutant_name(language, key, POLLUTANT_LABELS[key]).replace("NO2", "NO₂").replace("O3", "O₃")
+
+
 METRIC_LABELS = {
     "period_average": "Average over the period",
     "highest_hourly": "Single highest hourly reading",
@@ -235,7 +245,7 @@ class Period(BaseModel):
 
     def describe(self, scope: DataScope | None, language: str = "en") -> str:
         span = self.dates(scope)
-        dates = f" ({span[0]} to {span[1]})" if span else ""
+        dates = (f" ({span[0]} to {span[1]})" if language == "en" else f" ({span[0]} – {span[1]})") if span else ""
         if language != "en":
             if self.weeks_back in (0, 1):
                 return labels(language)["latest_week" if self.weeks_back == 0 else "previous_week"] + dates
@@ -418,11 +428,12 @@ class Frame(BaseModel):
     def settled_summary(self, scope: DataScope | None) -> dict[str, str]:
         out = {}
         if self.period:
-            out["period"] = self.period.describe(scope, self.language) + (" (assumed)" if "period" in self.assumed else "")
+            out["period"] = self.period.describe(scope, self.language) + (
+                " " + ui_text(self.language, "assumed") if "period" in self.assumed else "")
         if self.metric and self.intent == "compare":
             out["metric"] = labels(self.language)[self.metric]
         if self.pollutants:
-            out["pollutant"] = ", ".join(POLLUTANT_LABELS[p] for p in self.pollutants)
+            out["pollutant"] = ", ".join(pollutant_label(p, self.language) for p in self.pollutants)
         if self.sensors:
             out["sensor"] = ", ".join(self.sensors)
         return out
@@ -459,7 +470,8 @@ def catalogue(slot: str, frame: Frame, scope: DataScope | None) -> list[Clarific
     text = labels(frame.language)
     if slot == "period":
         latest, before = (scope.week(0), scope.week(1)) if scope else (None, None)
-        span = lambda w: f" ({w[0]} to {w[1]})" if w else ""
+        joiner = " to " if frame.language == "en" else " – "
+        span = lambda w: f" ({w[0]}{joiner}{w[1]})" if w else ""
         opts.append(ClarificationOption(id="latest_week", label=text["latest_week"] + span(latest)))
         if not (scope and scope.first and before and before[1] < scope.first):
             opts.append(ClarificationOption(id="previous_week", label=text["previous_week"] + span(before)))
@@ -468,7 +480,7 @@ def catalogue(slot: str, frame: Frame, scope: DataScope | None) -> list[Clarific
         opts += [ClarificationOption(id=k, label=text[k]) for k in METRIC_LABELS]
     elif slot == "pollutant":
         measured = scope.measured(frame.sensors or None) if scope else list(POLLUTANTS)
-        opts += [ClarificationOption(id=p, label=POLLUTANT_LABELS[p]) for p in measured]
+        opts += [ClarificationOption(id=p, label=pollutant_label(p, frame.language)) for p in measured]
     elif slot == "sensor" and scope:
         usable = [s for s in scope.sensors if not frame.pollutants or not s.pollutants
                   or all(p in s.pollutants for p in frame.pollutants)]

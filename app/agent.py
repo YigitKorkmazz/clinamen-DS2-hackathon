@@ -17,6 +17,7 @@ from pydantic_ai.settings import ModelSettings
 from app.answer_check import check_answer
 from app.clarify import Clarification, DataScope, Frame, build_clarification
 from app.config import Settings
+from app.localization import ui_text
 from app.tools import AirQualityTools
 
 INSTRUCTIONS = """\
@@ -88,15 +89,10 @@ class AgentDeps:
 def _call_tool(ctx: RunContext[AgentDeps], name: str, fn: Callable, *args) -> dict:
     """Report actual execution, including refusals, without exposing model reasoning."""
     emit = ctx.deps.progress
-    step = {"type": "step", "id": uuid.uuid4().hex, "tool": name, "label": {
-        "find_sensors": "Finding sensors",
-        "summarize_air_quality": "Summarizing air quality",
-        "compare_sensors": "Comparing sensors",
-        "check_traffic": "Checking traffic",
-        "compare_districts": "Comparing districts",
-    }[name]}
+    language = ctx.deps.frame.language if ctx.deps.frame else "en"
+    step = {"type": "step", "id": uuid.uuid4().hex, "tool": name, "label": ui_text(language, name)}
     if emit:
-        emit({"type": "step", "id": "analysis", "label": "Thinking", "state": "completed"})
+        emit({"type": "step", "id": "analysis", "label": ui_text(language, "thinking"), "state": "completed"})
         emit({**step, "state": "running"})
     try:
         result = fn(*args)
@@ -106,7 +102,7 @@ def _call_tool(ctx: RunContext[AgentDeps], name: str, fn: Callable, *args) -> di
         raise
     if emit:
         emit({**step, "state": "error" if result.get("error") else "completed"})
-        emit({"type": "step", "id": "answer", "label": "Preparing answer", "state": "running"})
+        emit({"type": "step", "id": "answer", "label": ui_text(language, "preparing"), "state": "running"})
     return result
 
 

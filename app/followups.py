@@ -1,20 +1,24 @@
 """Small, explicit next questions based on the analysis the user just ran.
 
 These are suggestions, not agent actions. Only a click sends the full question
-through the ordinary interpretation and validation pipeline.
+through the ordinary interpretation and validation pipeline. Labels and messages
+are written in the request's language; pollutant codes, sensor ids and ISO dates
+are kept verbatim so the message parses back to the same request.
 """
 
 from datetime import date
 
 from app.clarify import DataScope, Frame, Period
+from app.evidence_text import lang_of, phrase, sensors_phrase, sentence
 from app.provenance import Evidence
 
 POLLUTANTS = {"pm10": "PM10", "pm25": "PM2.5", "no2": "NO2", "o3": "O3", "pm1": "PM1"}
 
 
 def follow_ups(frame: Frame, scope: DataScope | None, evidence: Evidence) -> list[dict[str, str]]:
-    if frame.language != "en" or scope is None:
+    if scope is None:
         return []
+    lang = lang_of(frame)
     suggestions: list[dict[str, str]] = []
 
     def add(label: str, message: str) -> None:
@@ -23,19 +27,23 @@ def follow_ups(frame: Frame, scope: DataScope | None, evidence: Evidence) -> lis
 
     def period_text(period: Period) -> str:
         if period.weeks_back == 0:
-            return "in the most recent week with data"
+            return phrase(lang, "period_latest")
         span = period.dates(scope)
-        return f"from {span[0]} to {span[1]}"
+        return phrase(lang, "period_range", start=span[0], end=span[1])
 
     def comparison(pollutant: str, metric: str, period: Period, *, all_sensors: bool = False) -> str:
-        sensors = "all sensors" if all_sensors or not frame.sensors else "sensors " + ", ".join(frame.sensors)
-        measure = "averages" if metric == "period_average" else "single highest hourly readings"
-        return f"Compare {pollutant} {measure} across {sensors} {period_text(period)}."
+        if all_sensors or not frame.sensors:
+            sensors = phrase(lang, "sensors_all")
+        else:
+            sensors = sensors_phrase(lang, "sensors", frame.sensors)
+        measure = phrase(lang, "measure_average" if metric == "period_average" else "measure_peak", pollutant=pollutant)
+        return sentence(lang, "compare", measure=measure, sensors=sensors, period=period_text(period))
 
     if frame.intent == "inventory":
         measured = scope.measured()
         if scope.latest_week and "pm10" in measured and len([s for s in scope.sensors if not s.pollutants or "pm10" in s.pollutants]) >= 2:
-            add("Compare PM10 averages · latest week", comparison("PM10", "period_average", Period(weeks_back=0), all_sensors=True))
+            add(sentence(lang, "label_inventory", pollutant="PM10"),
+                comparison("PM10", "period_average", Period(weeks_back=0), all_sensors=True))
         return suggestions
 
     # Tool errors and unavailable measurements should not create misleading next steps.
@@ -58,26 +66,25 @@ def follow_ups(frame: Frame, scope: DataScope | None, evidence: Evidence) -> lis
         if frame.intent == "compare":
             message = comparison(pollutant, metric, previous)
         elif frame.sensors:
-            message = f"Summarize {pollutant} for sensors {', '.join(frame.sensors)} {period_text(previous)}."
+            message = sentence(lang, "summarize", pollutant=pollutant,
+                               sensors=sensors_phrase(lang, "summarize_sensors", frame.sensors),
+                               period=period_text(previous))
         else:  # e.g. a traffic check across all sensors: there is no sensor to name
             message = ""
         if message:
-            add("Look at the previous period", message)
+            add(sentence(lang, "label_previous"), message)
 
     if frame.intent == "compare":
         other_metric = "highest_hourly" if metric == "period_average" else "period_average"
-        label = "Compare hourly peaks" if other_metric == "highest_hourly" else "Compare period averages"
+        label = sentence(lang, "label_peaks" if other_metric == "highest_hourly" else "label_averages")
         add(label, comparison(pollutant, other_metric, selected_period))
     elif len([s for s in scope.sensors if not s.pollutants or frame.pollutants[0] in s.pollutants]) >= 2:
-        add("Compare all sensor averages", comparison(pollutant, "period_average", selected_period, all_sensors=True))
+        add(sentence(lang, "label_all_averages"), comparison(pollutant, "period_average", selected_period, all_sensors=True))
 
     # These checks already exist in the tools; don't offer unsupported daily NO2/PM1 checks.
-    if frame.intent == "single" and len(frame.sensors) == 1 and frame.pollutants[0] in ("pm10", "pm25", "o3"):
-        if frame.pollutants[0] == "pm10":
-            label, rule = "Check daily limit exceedances", "current EU daily limit"
-        elif frame.pollutants[0] == "pm25":
-            label, rule = "Check the 2030 daily limit", "EU daily limit that applies from 2030"
-        else:
-            label, rule = "Check the 8-hour target", "EU daily maximum 8-hour target value"
-        add(label, f"On how many days was the {pollutant} {rule} exceeded at sensor {frame.sensors[0]} {period_text(selected_period)}?")
+    key = frame.pollutants[0]
+    if frame.intent == "single" and len(frame.sensors) == 1 and key in ("pm10", "pm25", "o3"):
+        add(sentence(lang, f"label_check_{key}"),
+            sentence(lang, f"exceed_{key}", pollutant=pollutant, sensor=frame.sensors[0],
+                     period=period_text(selected_period)))
     return suggestions[:3]

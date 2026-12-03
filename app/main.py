@@ -47,14 +47,14 @@ from app.repository import AirQualityRepository
 from app.sample_transport import SampleTransport
 from app.tools import AirQualityTools
 from app.interpretation import UnsupportedLanguage, interpret_request
-from app.localization import labels, period_note
+from app.localization import LANGUAGES, Language, labels, language_or_default, period_note, ui_text
 from app.followups import follow_ups
+from app.smalltalk import small_talk, suggestions
 
 log = logging.getLogger("ds2agent")
 STATIC = Path(__file__).parent / "static"
 MAX_SESSIONS = 200
 KEEP_TURNS = 6
-STALE_REPLY = "This question is no longer open (it was already answered or replaced), so nothing was run."
 
 
 @dataclass
@@ -64,6 +64,7 @@ class Session:
     messages: list[ModelMessage] = field(default_factory=list)  # model context of answered requests only
     pending: Pending | None = None  # the open clarifying question and the request it belongs to
     last_frame: Frame | None = None  # the user's explicit choices in the last answered request
+    small_talk: list[tuple[str, str]] = field(default_factory=list)  # recent greetings and replies, no data
 
 
 class Reply(BaseModel):
@@ -80,6 +81,7 @@ class ChatRequest(BaseModel):
     message: str | None = Field(None, max_length=2000)
     session_id: str | None = Field(None, max_length=64)
     reply: Reply | None = None
+    language: Language | None = None  # the page's language: progress labels, errors, hint for neutral messages
 
     @model_validator(mode="after")
     def message_or_reply(self):
@@ -156,6 +158,7 @@ def health(probe: bool = False) -> dict:
         "model_ready": app.state.model is not None,
         "configured_datasets": configured_keys(s),
         "enable_multilingual": s.enable_multilingual,
+        "languages": list(LANGUAGES) if s.enable_multilingual else ["en"],
     }
     if app.state.model_error:
         body["model_error"] = app.state.model_error
@@ -190,6 +193,7 @@ def _ask(session_id: str, session: Session, clarification: Clarification, frame:
         "clarification": clarification.model_dump(mode="json"),
         "answer": None,
         "evidence": None,
+        "language": clarification.language,
         "meta": _meta(**meta),
     }
 
@@ -208,7 +212,13 @@ def _scope() -> DataScope | None:
         return None
 
 
-def _throttle(request: Request | None) -> None:
+def _model_problem(language: str, detail: str) -> str:
+    """Why the language model cannot be used. The diagnosis names settings (ANTHROPIC_API_KEY, OLLAMA_BASE_URL, ...)
+    and stays as written; other languages get a localized sentence in front of it."""
+    return ui_text(language, "model_problem", detail=detail)
+
+
+def _throttle(request: Request | None, language: str | None = None) -> None:
     """429 when one client asks too fast (RATE_LIMIT_PER_MINUTE; 0 = off)."""
     limiter = getattr(app.state, "limiter", None)
     if request is None or limiter is None:
@@ -217,13 +227,14 @@ def _throttle(request: Request | None) -> None:
     client = forwarded or (request.client.host if request.client else "unknown")
     wait = limiter.check(client)
     if wait:
-        raise HTTPException(429, detail=f"Too many questions in a short time. Please wait {int(wait)} seconds.",
+        language = language_or_default(language if app.state.settings.enable_multilingual else "en")
+        raise HTTPException(429, detail=ui_text(language, "rate_limited", seconds=str(int(wait))),
                             headers={"Retry-After": str(int(wait))})
 
 
 @app.post("/api/chat")
 async def chat(req: ChatRequest, request: Request = None) -> dict:
-    _throttle(request)
+    _throttle(request, req.language)
     return await _chat(req)
 
 
@@ -234,7 +245,7 @@ async def chat_stream(req: ChatRequest, request: Request = None) -> StreamingRes
     Keep /api/chat's JSON contract for scripts. This route runs the same logic;
     tool callbacks can originate in worker threads, so marshal them onto the loop.
     """
-    _throttle(request)
+    _throttle(request, req.language)
     req = req.model_copy(update={"session_id": req.session_id or uuid.uuid4().hex})
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[dict] = asyncio.Queue()
@@ -256,7 +267,7 @@ async def chat_stream(req: ChatRequest, request: Request = None) -> StreamingRes
         except Exception:
             session.pending = session.pending or previous_pending
             log.exception("streamed chat failed")
-            emit({"type": "error", "status": 500, "detail": "The request failed. Please try again."})
+            emit({"type": "error", "status": 500, "detail": ui_text(req.language, "failed")})
 
     async def events():
         task = asyncio.create_task(run())
@@ -282,8 +293,10 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
         if progress:
             progress({"type": "step", "id": id, "label": label, "state": state})
 
+    page = language_or_default(req.language if app.state.settings.enable_multilingual else "en")
     if app.state.model is None:
-        raise HTTPException(503, detail=app.state.model_error or "The language model is not set up.")
+        detail = _model_problem(page, app.state.model_error) if app.state.model_error else ui_text(page, "model_not_set_up")
+        raise HTTPException(503, detail=detail)
     session_id = req.session_id or uuid.uuid4().hex
     session = _session(session_id)
     consumed: Pending | None = None  # restored if the run fails, so the user can answer again
@@ -292,12 +305,13 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
     pending = session.pending
     if req.reply:
         if pending is None or pending.clarification.id != req.reply.clarification_id:
-            raise HTTPException(409, detail=STALE_REPLY)
+            raise HTTPException(409, detail=ui_text(page, "stale_reply"))
     session.pending, consumed = None, pending
-    step("scope", "Checking available data")
+    step("scope", ui_text(page, "scope"))
     scope = await run_in_threadpool(_scope)
-    step("scope", "Checking available data", "completed")
-    step("understanding", "Understanding your request")
+    step("scope", ui_text(page, "scope"), "completed")
+    step("understanding", ui_text(page, "understanding"))
+    relation = None
     try:
         if req.reply and req.reply.option_id != "other":
             frame, _ = apply_option(pending, req.reply.option_id, scope, req.reply.text,
@@ -306,10 +320,11 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
             text = ((req.reply.text if req.reply else req.message) or "").strip()
             if not text and pending:
                 raise ReplyProblem(labels(pending.frame.language)["missing_answer"])
-            frame, _ = await interpret_request(text, scope, app.state.extraction_model or app.state.model,
-                                               app.state.model_settings,
-                                               session.last_frame, pending, force_reply=bool(req.reply),
-                                               multilingual=app.state.settings.enable_multilingual)
+            frame, relation = await interpret_request(text, scope, app.state.extraction_model or app.state.model,
+                                                      app.state.model_settings,
+                                                      session.last_frame, pending, force_reply=bool(req.reply),
+                                               multilingual=app.state.settings.enable_multilingual,
+                                               ui_language=page)
     except ReplyProblem as exc:
         note = str(exc)
         if pending.clarification.slot == "period" and any(w in note for w in ("date", "range", "readings")):
@@ -321,13 +336,30 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
     except ModelAPIError as exc:
         session.pending = consumed
         log.warning("model unavailable during request interpretation: %s", type(exc).__name__)
-        raise HTTPException(503, detail=describe_model_failure(exc, app.state.settings)) from None
+        raise HTTPException(503, detail=_model_problem(page, describe_model_failure(exc, app.state.settings))) from None
     except (UnexpectedModelBehavior, UsageLimitExceeded, ValueError) as exc:
         session.pending = consumed
         log.warning("request interpretation failed: %s", type(exc).__name__)
-        raise HTTPException(502, detail="The request could not be understood reliably. Please rephrase it.") from None
+        raise HTTPException(502, detail=ui_text(page, "not_understood")) from None
 
-    step("understanding", "Understanding your request", "completed")
+    step("understanding", ui_text(page, "understanding"), "completed")
+    language = frame.language
+    if relation == "chat":
+        # Like any new message, small talk replaces an open question (the page closes it too).
+        step("chat", ui_text(language, "replying"))
+        reply = await small_talk(frame.question, session.small_talk, app.state.model, app.state.model_settings, language)
+        step("chat", ui_text(language, "replying"), "completed")
+        session.small_talk = (session.small_talk + [(frame.question, reply)])[-KEEP_TURNS:]
+        return {
+            "session_id": session_id,
+            "type": "answer",
+            "answer": reply,
+            "evidence": None,
+            "settled": None,
+            "follow_ups": [{"label": q, "message": q} for q in suggestions(language)],
+            "language": language,
+            "meta": _meta(small_talk=True),
+        }
     # All languages reach this same gate. Missing extraction is never an analysis default.
     if frame.period and (problem := period_problem(frame.period, scope)):
         frame.period = None
@@ -343,7 +375,7 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
     evidence = Evidence()
     tools = AirQualityTools(app.state.repo, app.state.settings, evidence, frame=frame, scope=scope)
     deps = AgentDeps(tools=tools, frame=frame, scope=scope, progress=progress)
-    step("analysis", "Thinking")
+    step("analysis", ui_text(language, "thinking"))
     try:
         result = await agent.run(
             frame.prompt(scope),
@@ -365,28 +397,29 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
                 return _ask(session_id, session, question, frame, fallback=True)
         if not evidence.key_facts:
             session.pending = session.pending or consumed
-            raise HTTPException(502, detail="The agent could not answer this reliably. Try a more specific question.")
+            raise HTTPException(502, detail=ui_text(language, "no_answer"))
         # The model could not produce an answer that passes the checks: show the code-written facts.
         done = resolved_values(frame, evidence.tool_calls)
         session.last_frame = for_follow_up(done)
         return {
             "session_id": session_id,
             "type": "answer",
-            "answer": "I could not phrase a reliable answer, so here are the results computed from the data:\n"
+            "answer": ui_text(language, "fallback_intro") + "\n"
             + "\n".join(f"- {f}" for f in evidence.key_facts),
             "evidence": evidence.model_dump(mode="json"),
             "settled": frame.settled_summary(scope),
             "follow_ups": follow_ups(session.last_frame, scope, evidence),
+            "language": language,
             "meta": _meta(fallback=True),
         }
     except ModelAPIError as exc:
         log.exception("model error")
         session.pending = session.pending or consumed
-        raise HTTPException(503, detail=describe_model_failure(exc, app.state.settings))
+        raise HTTPException(503, detail=_model_problem(language, describe_model_failure(exc, app.state.settings)))
     except AgentRunError as exc:
         log.exception("agent error")
         session.pending = session.pending or consumed
-        raise HTTPException(502, detail=f"The agent failed: {type(exc).__name__}.")
+        raise HTTPException(502, detail=ui_text(language, "agent_failed", error=type(exc).__name__))
 
     if isinstance(result.output, Clarification):
         # Questions stay out of the model history; the frame carries what was settled.
@@ -401,6 +434,7 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
         "evidence": evidence.model_dump(mode="json"),
         "settled": done.settled_summary(scope),
         "follow_ups": follow_ups(session.last_frame, scope, evidence),
+        "language": language,
         "meta": _meta(),
     }
 

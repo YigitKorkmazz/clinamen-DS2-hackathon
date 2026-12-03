@@ -27,16 +27,18 @@ from app.tools import AirQualityTools
 QUESTIONS = {
     "en": "Which sensor had the highest PM10?",
     "sl": "Kateri senzor je imel najvišji PM10?",
+    "hu": "Melyik szenzornál volt a legmagasabb a PM10?",
     "de": "Welcher Sensor hatte den höchsten PM10-Wert?",
     "it": "Quale sensore ha registrato il PM10 più alto?",
     "fr": "Quel capteur a mesuré le PM10 le plus élevé ?",
     "tr": "En yüksek PM10 hangi sensörde?",
 }
-FOLLOW = {"en": "And NO2?", "sl": "Kaj pa NO2?", "de": "Und NO2?", "it": "E per NO2?",
+FOLLOW = {"en": "And NO2?", "sl": "Kaj pa NO2?", "hu": "És a NO2?", "de": "Und NO2?", "it": "E per NO2?",
           "fr": "Et pour le NO2 ?", "tr": "Peki NO2?"}
-OTHER = {"en": "on average", "sl": "povprečje", "de": "Durchschnitt", "it": "media",
+OTHER = {"en": "on average", "sl": "povprečje", "hu": "átlag", "de": "Durchschnitt", "it": "media",
          "fr": "moyenne", "tr": "ortalama"}
-OTHER_LABEL = {"en": "Other", "sl": "Drugo", "de": "Andere", "it": "Altro", "fr": "Autre", "tr": "Diğer"}
+CHAT_REPLY = object()  # key in the scripted outputs for the small-talk reply
+OTHER_LABEL = {"en": "Other", "sl": "Drugo", "hu": "Egyéb", "de": "Andere", "it": "Altro", "fr": "Autre", "tr": "Diğer"}
 
 
 @pytest.fixture
@@ -59,6 +61,8 @@ def api(monkeypatch, tmp_path):
             prompts = [p.content for m in messages for p in getattr(m, "parts", []) if isinstance(p, UserPromptPart)]
             request = next(json.loads(p) for p in prompts if str(p).startswith('{"message":'))
             return ModelResponse(parts=[ToolCallPart("interpret_request", outputs[request["message"]])])
+        if not info.function_tools and not info.output_tools:  # the small-talk reply: plain text, no tools
+            return ModelResponse(parts=[TextPart(outputs.get(CHAT_REPLY, "Hi! I'm clinamen, an air-quality chatbot."))])
         last = max(i for i, m in enumerate(messages) if any(isinstance(p, UserPromptPart)
                    and "<pyai:retry_feedback>" not in str(p.content) for p in getattr(m, "parts", [])))
         returns = [p for m in messages[last:] for p in getattr(m, "parts", []) if isinstance(p, ToolReturnPart)]
@@ -345,3 +349,141 @@ async def test_local_ollama_uses_native_json_schema_not_output_tool_calls():
     assert frame.missing() == ["period", "metric"]
     assert seen[0]["response_format"]["type"] == "json_schema"
     assert not seen[0].get("tools")
+
+
+def test_greeting_gets_a_chat_reply_without_any_analysis(api, monkeypatch):
+    c, outputs = api
+    c.app.state.settings.enable_multilingual = False
+    outputs["hi"] = {"language": "en", "relation": "chat"}
+    outputs["who are you?"] = {"language": "en", "relation": "chat"}
+    fetch = Mock(side_effect=AssertionError("Small talk must not read data"))
+    monkeypatch.setattr(c.app.state.repo, "measurements", fetch)
+    first = post(c, "hi")
+    assert first["type"] == "answer" and first["evidence"] is None and first["meta"]["small_talk"]
+    assert "chatbot" in first["answer"] and first["follow_ups"]
+    second = post(c, "who are you?", first["session_id"])
+    assert second["type"] == "answer"
+    assert len(c.app.state.sessions[first["session_id"]].small_talk) == 2
+    fetch.assert_not_called()
+
+
+def test_chat_reply_cannot_state_a_measurement(api):
+    c, outputs = api
+    c.app.state.settings.enable_multilingual = False
+    outputs["hi"] = {"language": "en", "relation": "chat"}
+    outputs[CHAT_REPLY] = "Hi! PM10 was 42 µg/m³ today."
+    body = post(c, "hi")
+    assert body["type"] == "answer" and "42" not in body["answer"] and "clinamen" in body["answer"]
+
+
+@pytest.mark.parametrize("message, output", [
+    ("hi, which sensor had the highest PM10?", {"language": "en", "relation": "chat"}),
+    ("hello PM10", {"language": "en", "relation": "chat", "pollutants": ["pm10"], "evidence": {"pollutant": "PM10"}}),
+])
+def test_chat_label_never_skips_a_data_request(api, message, output):
+    c, outputs = api
+    c.app.state.settings.enable_multilingual = False
+    outputs[message] = output
+    body = post(c, message)
+    assert body["type"] == "clarification"
+
+
+def test_small_talk_replaces_an_open_question(api):
+    c, outputs = api
+    c.app.state.settings.enable_multilingual = False
+    outputs[QUESTIONS["en"]] = ambiguous("en")
+    outputs["thanks"] = {"language": "en", "relation": "chat"}
+    first = post(c, QUESTIONS["en"])
+    assert post(c, "thanks", first["session_id"])["type"] == "answer"
+    assert choose(c, first, "latest_week").status_code == 409
+
+
+@pytest.mark.parametrize("reply, claims", [
+    ("Ask me about PM10, PM2.5, NO2 or O3!", False),
+    ("PM 2.5 and PM1 are both tracked.", False),
+    ("It was 3 times higher yesterday.", True),
+    ("NO2 reached 40.", True),
+])
+def test_chat_reply_number_check(reply, claims):
+    from app.smalltalk import states_a_number
+    assert states_a_number(reply) is claims
+
+
+def test_health_lists_the_supported_languages(api):
+    c, _ = api
+    assert c.get("/api/health").json()["languages"] == ["en", "sl", "hu", "de", "it", "fr", "tr"]
+    c.app.state.settings.enable_multilingual = False
+    assert c.get("/api/health").json()["languages"] == ["en"]
+
+
+@pytest.mark.parametrize("language, text", [("tr", "merhaba, nasılsın?"), ("hu", "Szia!"), ("sl", "Živjo!")])
+def test_small_talk_in_any_supported_language(api, monkeypatch, language, text):
+    from app.smalltalk import SUGGESTIONS
+    c, outputs = api
+    outputs[text] = {"language": language, "relation": "chat"}
+    seen = []
+    model = c.app.state.model.function
+
+    def spy(messages, info):
+        if not info.function_tools and not info.output_tools:
+            seen.append(str(messages[-1].parts[-1].content))
+        return model(messages, info)
+    c.app.state.model.function = spy
+    body = post(c, text)
+    assert body["type"] == "answer" and body["language"] == language
+    assert [f["message"] for f in body["follow_ups"]] == SUGGESTIONS[language]
+    from app.localization import LANGUAGE_NAMES
+    assert f"Reply language: {LANGUAGE_NAMES[language]}" in seen[0]
+
+
+def test_a_language_without_labels_is_refused_politely(api, monkeypatch):
+    c, outputs = api
+    outputs["¿Qué sensor tuvo el PM10 más alto?"] = {"language": "other"}
+    fetch = Mock(side_effect=AssertionError("An unsupported language must not analyse data"))
+    monkeypatch.setattr(c.app.state.repo, "measurements", fetch)
+    r = c.post("/api/chat", json={"message": "¿Qué sensor tuvo el PM10 más alto?", "language": "tr"})
+    assert r.status_code == 422 and "Türkçe" in r.json()["detail"]
+    fetch.assert_not_called()
+
+
+def test_progress_and_questions_follow_the_language(api):
+    c, outputs = api
+    outputs[QUESTIONS["hu"]] = ambiguous("hu")
+    r = c.post("/api/chat/stream", json={"message": QUESTIONS["hu"], "language": "hu"})
+    events = [json.loads(line) for line in r.text.splitlines()]
+    labels = [e["label"] for e in events if e["type"] == "step"]
+    assert "Az elérhető adatok ellenőrzése" in labels and "A kérdés értelmezése" in labels
+    result = next(e["data"] for e in events if e["type"] == "result")
+    assert result["language"] == "hu" and result["clarification"]["question"] == "Melyik időszakot vizsgáljam?"
+
+
+def test_stale_reply_error_uses_the_page_language(api):
+    c, _ = api
+    r = c.post("/api/chat", json={"language": "sl", "reply": {"clarification_id": "gone", "option_id": "latest_week"}})
+    assert r.status_code == 409 and "vprašanje" in r.json()["detail"]
+
+
+def test_pollutant_options_and_periods_have_no_english_words_in_other_languages():
+    from app.clarify import catalogue, pollutant_label
+    frame = Frame(question="Hol volt a legrosszabb a levegő?", language="hu")
+    assert pollutant_label("no2", "hu") == "NO₂ (nitrogén-dioxid)" and pollutant_label("no2") == "NO₂ (nitrogen dioxide)"
+    assert [o.label for o in catalogue("pollutant", frame, None)][2] == "NO₂ (nitrogén-dioxid)"
+    period = Period(start=date(2026, 11, 8), end=date(2026, 11, 14))
+    frame.period, frame.intent = period, "single"
+    assert " to " not in frame.settled_summary(None)["period"]
+
+
+def test_translator_gets_the_sensor_places_to_undo_inflection(api):
+    c, outputs = api
+    text = "Mennyi volt a PM10 a rakičani szenzornál?"
+    outputs[text] = ambiguous("hu")
+    seen = []
+    model = c.app.state.model.function
+
+    def spy(messages, info):
+        if any(t.name == "normalize_request" for t in info.output_tools):
+            seen.append(json.loads(messages[-1].parts[-1].content))
+        return model(messages, info)
+    c.app.state.model.function = spy
+    post(c, text)
+    assert "Rakičan" in seen[0]["sensor_places"]
