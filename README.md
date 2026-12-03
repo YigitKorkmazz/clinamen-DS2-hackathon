@@ -76,7 +76,7 @@ More example questions:
 - `And the week before that?`
 - `What was the PM2.5 average at the Rakičan sensor?`
 
-**Seven languages:** English, Slovenian, Hungarian, German, Italian, French and Turkish. Users write in any of them and get questions, answers, follow-up suggestions and data notes in the same language; the page has a language picker for its own text. Other languages are refused politely before any analysis. Set `ENABLE_MULTILINGUAL=false` for English only (recommended with the local 8B model).
+**Nine languages:** English, Slovenian, Hungarian, German, Italian, French, Turkish, Greek and Romanian. Users write in any of them and get questions, answers, follow-up suggestions and data notes in the same language; the page has a language picker for its own text. Other languages are refused politely before any analysis. Set `ENABLE_MULTILINGUAL=false` for English only (recommended with the local 8B model).
 
 ## Architecture
 
@@ -191,7 +191,7 @@ If the file already exists, edit it directly. Restart the app after changing set
 | `FETCH_WORKERS` | `3` | Parallel page / day requests to the Connector. `1` = strictly sequential. |
 | `SCOPE_TTL_SECONDS` | `300` | How long the dataset's first/latest timestamp is remembered between questions. |
 | `RATE_LIMIT_PER_MINUTE` | `30` | Questions per client per minute (`429` above it). `0` = unlimited. |
-| `ENABLE_MULTILINGUAL` | `true` | Understand and answer in English, Slovenian, Hungarian, German, Italian, French and Turkish. `false`: English only. |
+| `ENABLE_MULTILINGUAL` | `true` | Understand and answer in English, Slovenian, Hungarian, German, Italian, French, Turkish, Greek and Romanian. `false`: English only. |
 | `PAGE_SIZE` | `200` | Requested dataset page size. |
 | `MAX_PAGES` | `25` | Maximum pages per fetch. |
 | `CACHE_TTL_SECONDS` | `900` | Connector response cache lifetime. |

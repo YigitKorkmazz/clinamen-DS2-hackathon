@@ -9,7 +9,7 @@ text the app wrote before localization.
 
 from typing import Any
 
-LANGS = ("en", "sl", "hu", "de", "it", "fr", "tr")
+LANGS = ("en", "sl", "hu", "de", "it", "fr", "tr", "el", "ro")
 
 
 def lang_of(value: Any) -> str:
@@ -138,6 +138,38 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_daily": "Trafik – günlük araç sayısı",
         "unit_vehicles": "araç",
     },
+    "el": {
+        "no_readings": "{sensor}: δεν υπάρχουν μετρήσεις {pollutant} σε αυτή την περίοδο.",
+        "incomplete_comparison": "Η σύγκριση δεν είναι πλήρης: ορισμένοι αισθητήρες έχουν πολύ λίγες μετρήσεις ({sensors}).",
+        "chart_top": "Το γράφημα δείχνει τους πρώτους {shown} αισθητήρες με βάση το επιλεγμένο μέτρο· η κατάταξη περιλαμβάνει και τους {total}.",
+        "not_retrieved": "Δεν ήταν δυνατή η ανάκτηση των δεδομένων: {error}",
+        "partial_read": "Διαβάστηκε μόνο μέρος του '{dataset}' ({records} από {total} εγγραφές)· τα αποτελέσματα ίσως είναι ελλιπή.",
+        "partial_read_unknown": "Διαβάστηκε μόνο μέρος του '{dataset}' ({records} εγγραφές, άγνωστο σύνολο)· τα αποτελέσματα ίσως είναι ελλιπή.",
+        "low_completeness": "{sensor}: υπάρχουν μετρήσεις μόνο για το {pct}% των ωρών της περιόδου.",
+        "chart_hourly": "{name} – ωριαίες τιμές",
+        "chart_daily": "{name} – ημερήσιοι μέσοι όροι",
+        "traffic_chart_top": "Τα γραφήματα δείχνουν {shown} από τους {total} αισθητήρες που συγκρίθηκαν με την κυκλοφορία· τα αποτελέσματα τους περιλαμβάνουν όλους.",
+        "district_incomplete": "Η σύγκριση των συνοικιών δεν είναι πλήρης: {sensors}.",
+        "chart_traffic_hourly": "Κυκλοφορία – οχήματα ανά ώρα",
+        "chart_traffic_daily": "Κυκλοφορία – οχήματα ανά ημέρα",
+        "unit_vehicles": "οχήματα",
+    },
+    "ro": {
+        "no_readings": "{sensor}: nu există măsurători de {pollutant} în această perioadă.",
+        "incomplete_comparison": "Comparația nu este completă: unii senzori au prea puține măsurători ({sensors}).",
+        "chart_top": "Graficul arată primii {shown} senzori după criteriul ales; clasamentul îi include pe toți cei {total}.",
+        "not_retrieved": "Datele nu au putut fi preluate: {error}",
+        "partial_read": "S-a citit doar o parte din '{dataset}' ({records} din {total} înregistrări); rezultatele pot fi incomplete.",
+        "partial_read_unknown": "S-a citit doar o parte din '{dataset}' ({records} înregistrări, total necunoscut); rezultatele pot fi incomplete.",
+        "low_completeness": "{sensor}: există măsurători doar pentru {pct}% din orele perioadei.",
+        "chart_hourly": "{name} – valori orare",
+        "chart_daily": "{name} – medii zilnice",
+        "traffic_chart_top": "Graficele arată {shown} din cei {total} senzori comparați cu traficul; rezultatele îi includ pe toți.",
+        "district_incomplete": "Comparația cartierelor nu este completă: {sensors}.",
+        "chart_traffic_hourly": "Trafic – vehicule pe oră",
+        "chart_traffic_daily": "Trafic – vehicule pe zi",
+        "unit_vehicles": "vehicule",
+    },
 }
 
 
@@ -152,9 +184,11 @@ POLLUTANT_NAMES: dict[str, dict[str, str]] = {
     "no2": {
         "sl": "NO2 (dušikov dioksid)", "hu": "NO2 (nitrogén-dioxid)", "de": "NO2 (Stickstoffdioxid)",
         "it": "NO2 (biossido di azoto)", "fr": "NO2 (dioxyde d'azote)", "tr": "NO2 (azot dioksit)",
+        "el": "NO2 (διοξείδιο του αζώτου)", "ro": "NO2 (dioxid de azot)",
     },
     "o3": {
         "sl": "O3 (ozon)", "hu": "O3 (ózon)", "de": "O3 (Ozon)", "it": "O3 (ozono)", "fr": "O3 (ozone)", "tr": "O3 (ozon)",
+        "el": "O3 (όζον)", "ro": "O3 (ozon)",
     },
 }
 
@@ -173,6 +207,8 @@ LIMIT_LABELS: dict[str, dict[str, str]] = {
         "it": "Valore limite giornaliero UE 50 µg/m³, attualmente in vigore (superabile al massimo 35 giorni all'anno)",
         "fr": "Valeur limite journalière de l'UE 50 µg/m³, actuellement en vigueur (dépassement autorisé au plus 35 jours par an)",
         "tr": "AB günlük sınır değeri 50 µg/m³, şu anda yürürlükte (yılda en fazla 35 gün aşılabilir)",
+        "el": "Ημερήσια οριακή τιμή ΕΕ 50 µg/m³, σε ισχύ τώρα (επιτρέπεται υπέρβαση το πολύ 35 ημέρες τον χρόνο)",
+        "ro": "Valoare-limită zilnică UE 50 µg/m³, în vigoare acum (poate fi depășită cel mult 35 de zile pe an)",
     },
     "EU daily limit 45 µg/m³ from 2030 (at most 18 days a year)": {
         "sl": "Dnevna mejna vrednost EU 45 µg/m³ od leta 2030 (največ 18 dni na leto)",
@@ -181,6 +217,8 @@ LIMIT_LABELS: dict[str, dict[str, str]] = {
         "it": "Valore limite giornaliero UE 45 µg/m³ dal 2030 (al massimo 18 giorni all'anno)",
         "fr": "Valeur limite journalière de l'UE 45 µg/m³ à partir de 2030 (au plus 18 jours par an)",
         "tr": "AB günlük sınır değeri 45 µg/m³, 2030'dan itibaren (yılda en fazla 18 gün)",
+        "el": "Ημερήσια οριακή τιμή ΕΕ 45 µg/m³ από το 2030 (το πολύ 18 ημέρες τον χρόνο)",
+        "ro": "Valoare-limită zilnică UE 45 µg/m³ din 2030 (cel mult 18 zile pe an)",
     },
     "EU daily limit 25 µg/m³ from 2030 (at most 18 days a year); not in force yet": {
         "sl": "Dnevna mejna vrednost EU 25 µg/m³ od leta 2030 (največ 18 dni na leto); še ne velja",
@@ -189,6 +227,8 @@ LIMIT_LABELS: dict[str, dict[str, str]] = {
         "it": "Valore limite giornaliero UE 25 µg/m³ dal 2030 (al massimo 18 giorni all'anno); non ancora in vigore",
         "fr": "Valeur limite journalière de l'UE 25 µg/m³ à partir de 2030 (au plus 18 jours par an) ; pas encore en vigueur",
         "tr": "AB günlük sınır değeri 25 µg/m³, 2030'dan itibaren (yılda en fazla 18 gün); henüz yürürlükte değil",
+        "el": "Ημερήσια οριακή τιμή ΕΕ 25 µg/m³ από το 2030 (το πολύ 18 ημέρες τον χρόνο)· δεν ισχύει ακόμη",
+        "ro": "Valoare-limită zilnică UE 25 µg/m³ din 2030 (cel mult 18 zile pe an); încă nu este în vigoare",
     },
     "EU hourly limit 200 µg/m³, in force now (at most 18 hours a year)": {
         "sl": "Urna mejna vrednost EU 200 µg/m³, trenutno veljavna (največ 18 ur na leto)",
@@ -197,6 +237,8 @@ LIMIT_LABELS: dict[str, dict[str, str]] = {
         "it": "Valore limite orario UE 200 µg/m³, attualmente in vigore (al massimo 18 ore all'anno)",
         "fr": "Valeur limite horaire de l'UE 200 µg/m³, actuellement en vigueur (au plus 18 heures par an)",
         "tr": "AB saatlik sınır değeri 200 µg/m³, şu anda yürürlükte (yılda en fazla 18 saat)",
+        "el": "Ωριαία οριακή τιμή ΕΕ 200 µg/m³, σε ισχύ τώρα (το πολύ 18 ώρες τον χρόνο)",
+        "ro": "Valoare-limită orară UE 200 µg/m³, în vigoare acum (cel mult 18 ore pe an)",
     },
     "EU daily limit 50 µg/m³ from 2030 (at most 18 days a year)": {
         "sl": "Dnevna mejna vrednost EU 50 µg/m³ od leta 2030 (največ 18 dni na leto)",
@@ -205,6 +247,8 @@ LIMIT_LABELS: dict[str, dict[str, str]] = {
         "it": "Valore limite giornaliero UE 50 µg/m³ dal 2030 (al massimo 18 giorni all'anno)",
         "fr": "Valeur limite journalière de l'UE 50 µg/m³ à partir de 2030 (au plus 18 jours par an)",
         "tr": "AB günlük sınır değeri 50 µg/m³, 2030'dan itibaren (yılda en fazla 18 gün)",
+        "el": "Ημερήσια οριακή τιμή ΕΕ 50 µg/m³ από το 2030 (το πολύ 18 ημέρες τον χρόνο)",
+        "ro": "Valoare-limită zilnică UE 50 µg/m³ din 2030 (cel mult 18 zile pe an)",
     },
     "EU target value 120 µg/m³ for the highest 8-hour average of a day, in force now": {
         "sl": "Ciljna vrednost EU 120 µg/m³ za najvišje dnevno 8-urno povprečje, trenutno veljavna",
@@ -213,6 +257,8 @@ LIMIT_LABELS: dict[str, dict[str, str]] = {
         "it": "Valore obiettivo UE 120 µg/m³ per la media massima giornaliera su 8 ore, attualmente in vigore",
         "fr": "Valeur cible de l'UE 120 µg/m³ pour la moyenne maximale journalière sur 8 heures, actuellement en vigueur",
         "tr": "AB hedef değeri 120 µg/m³ (günün en yüksek 8 saatlik ortalaması için), şu anda yürürlükte",
+        "el": "Τιμή-στόχος ΕΕ 120 µg/m³ για τον υψηλότερο 8ωρο μέσο όρο της ημέρας, σε ισχύ τώρα",
+        "ro": "Valoare-țintă UE 120 µg/m³ pentru cea mai mare medie pe 8 ore dintr-o zi, în vigoare acum",
     },
 }
 
@@ -384,6 +430,50 @@ FOLLOW_UPS: dict[str, dict[str, Any]] = {
         "label_check_pm25": "2030 günlük sınırını kontrol et",
         "label_check_o3": "8 saatlik hedef değeri kontrol et",
     },
+    "el": {
+        "period_latest": "κατά την πιο πρόσφατη εβδομάδα με δεδομένα",
+        "period_range": "από {start} έως {end}",
+        "compare": "Συγκρίνετε {measure} για {sensors} {period}.",
+        "measure_average": "τους μέσους όρους {pollutant}",
+        "measure_peak": "τις υψηλότερες μεμονωμένες ωριαίες τιμές {pollutant}",
+        "sensors_all": "όλους τους αισθητήρες",
+        "sensors": {"one": "τον αισθητήρα {ids}", "many": "τους αισθητήρες {ids}"},
+        "summarize": "Συνοψίστε τις μετρήσεις {pollutant} για {sensors} {period}.",
+        "summarize_sensors": {"one": "τον αισθητήρα {ids}", "many": "τους αισθητήρες {ids}"},
+        "exceed_pm10": "Πόσες ημέρες ξεπεράστηκε στον αισθητήρα {sensor} {period} η ισχύουσα ημερήσια οριακή τιμή της ΕΕ για {pollutant};",
+        "exceed_pm25": "Πόσες ημέρες ξεπεράστηκε στον αισθητήρα {sensor} {period} η ημερήσια οριακή τιμή της ΕΕ για {pollutant} που ισχύει από το 2030;",
+        "exceed_o3": "Πόσες ημέρες ξεπεράστηκε στον αισθητήρα {sensor} {period} η τιμή-στόχος της ΕΕ για τον μέγιστο ημερήσιο 8ωρο μέσο όρο {pollutant};",
+        "label_inventory": "Σύγκριση μέσων όρων {pollutant} · τελευταία εβδομάδα",
+        "label_previous": "Δείτε την προηγούμενη περίοδο",
+        "label_peaks": "Σύγκριση ωριαίων αιχμών",
+        "label_averages": "Σύγκριση μέσων όρων περιόδου",
+        "label_all_averages": "Σύγκριση μέσων όρων όλων των αισθητήρων",
+        "label_check_pm10": "Έλεγχος υπερβάσεων του ημερήσιου ορίου",
+        "label_check_pm25": "Έλεγχος του ημερήσιου ορίου του 2030",
+        "label_check_o3": "Έλεγχος της 8ωρης τιμής-στόχου",
+    },
+    "ro": {
+        "period_latest": "în cea mai recentă săptămână cu date",
+        "period_range": "de la {start} până la {end}",
+        "compare": "Comparați {measure} pentru {sensors} {period}.",
+        "measure_average": "mediile de {pollutant}",
+        "measure_peak": "cele mai mari valori orare individuale de {pollutant}",
+        "sensors_all": "toți senzorii",
+        "sensors": {"one": "senzorul {ids}", "many": "senzorii {ids}"},
+        "summarize": "Rezumați măsurătorile de {pollutant} pentru {sensors} {period}.",
+        "summarize_sensors": {"one": "senzorul {ids}", "many": "senzorii {ids}"},
+        "exceed_pm10": "În câte zile a fost depășită la senzorul {sensor}, {period}, valoarea-limită zilnică a UE pentru {pollutant} în vigoare acum?",
+        "exceed_pm25": "În câte zile a fost depășită la senzorul {sensor}, {period}, valoarea-limită zilnică a UE pentru {pollutant} care se aplică din 2030?",
+        "exceed_o3": "În câte zile a fost depășită la senzorul {sensor}, {period}, valoarea-țintă a UE pentru media zilnică maximă pe 8 ore de {pollutant}?",
+        "label_inventory": "Compară mediile de {pollutant} · ultima săptămână",
+        "label_previous": "Vezi perioada anterioară",
+        "label_peaks": "Compară vârfurile orare",
+        "label_averages": "Compară mediile pe perioadă",
+        "label_all_averages": "Compară mediile tuturor senzorilor",
+        "label_check_pm10": "Verifică depășirile limitei zilnice",
+        "label_check_pm25": "Verifică limita zilnică din 2030",
+        "label_check_o3": "Verifică valoarea-țintă pe 8 ore",
+    },
 }
 
 
@@ -405,3 +495,155 @@ def sensors_phrase(language: Any, key: str, ids: list[str]) -> str:
     n = len(ids)
     form = "one" if n == 1 else "two" if n == 2 and "two" in forms else "many"
     return forms[form].format(ids=", ".join(ids))
+
+
+# ---- the answer checks, as shown in the details panel ---------------------------
+# English shows the check's own text (the instruction the model received).
+CHECK_NOTES: dict[str, dict[str, str]] = {
+    "tool_as_text": {
+        "sl": "Klic orodja je bil zapisan kot besedilo.",
+        "hu": "Egy eszközhívás szövegként jelent meg.",
+        "de": "Ein Werkzeugaufruf stand als Text in der Antwort.",
+        "it": "Una chiamata a uno strumento era scritta come testo.",
+        "fr": "Un appel d'outil était écrit sous forme de texte.",
+        "tr": "Bir araç çağrısı metin olarak yazılmıştı.",
+        "el": "Μια κλήση εργαλείου γράφτηκε ως κείμενο.",
+        "ro": "Un apel de instrument a fost scris ca text.",
+    },
+    "date": {
+        "sl": "Datuma ni v podatkih: {detail}.",
+        "hu": "Ez a dátum nem szerepel az adatokban: {detail}.",
+        "de": "Dieses Datum kommt in den Daten nicht vor: {detail}.",
+        "it": "Questa data non compare nei dati: {detail}.",
+        "fr": "Cette date ne figure pas dans les données : {detail}.",
+        "tr": "Bu tarih verilerde yok: {detail}.",
+        "el": "Η ημερομηνία δεν υπάρχει στα δεδομένα: {detail}.",
+        "ro": "Data nu apare în date: {detail}.",
+    },
+    "numbers": {
+        "sl": "Teh številk ni v podatkih: {detail}.",
+        "hu": "Ezek a számok nem szerepelnek az adatokban: {detail}.",
+        "de": "Diese Zahlen kommen in den Daten nicht vor: {detail}.",
+        "it": "Questi numeri non compaiono nei dati: {detail}.",
+        "fr": "Ces nombres ne figurent pas dans les données : {detail}.",
+        "tr": "Bu sayılar verilerde yok: {detail}.",
+        "el": "Αυτοί οι αριθμοί δεν υπάρχουν στα δεδομένα: {detail}.",
+        "ro": "Aceste numere nu apar în date: {detail}.",
+    },
+    "pollutant": {
+        "sl": "Vprašano onesnaževalo ni bilo analizirano: {detail}.",
+        "hu": "A kért szennyezőanyagot nem elemezte: {detail}.",
+        "de": "Der gefragte Schadstoff wurde nicht ausgewertet: {detail}.",
+        "it": "L'inquinante richiesto non è stato analizzato: {detail}.",
+        "fr": "Le polluant demandé n'a pas été analysé : {detail}.",
+        "tr": "Sorulan kirletici analiz edilmedi: {detail}.",
+        "el": "Ο ρύπος της ερώτησης δεν αναλύθηκε: {detail}.",
+        "ro": "Poluantul cerut nu a fost analizat: {detail}.",
+    },
+    "compare": {
+        "sl": "Senzorji niso bili primerjani, čeprav je bila zahtevana primerjava.",
+        "hu": "A szenzorok összehasonlítása elmaradt, pedig ezt kérték.",
+        "de": "Der verlangte Sensorvergleich fehlte.",
+        "it": "Mancava il confronto tra sensori richiesto.",
+        "fr": "La comparaison des capteurs demandée manquait.",
+        "tr": "İstenen sensör karşılaştırması yapılmamıştı.",
+        "el": "Έλειπε η σύγκριση αισθητήρων που ζητήθηκε.",
+        "ro": "Lipsea comparația senzorilor cerută.",
+    },
+    "asked_dates": {
+        "sl": "Uporabljeni niso bili zahtevani datumi: {detail}.",
+        "hu": "Nem a kért dátumokat használta: {detail}.",
+        "de": "Nicht die gefragten Daten wurden verwendet: {detail}.",
+        "it": "Non sono state usate le date richieste: {detail}.",
+        "fr": "Les dates demandées n'ont pas été utilisées : {detail}.",
+        "tr": "İstenen tarihler kullanılmadı: {detail}.",
+        "el": "Δεν χρησιμοποιήθηκαν οι ζητούμενες ημερομηνίες: {detail}.",
+        "ro": "Nu au fost folosite datele cerute: {detail}.",
+    },
+    "incomplete": {
+        "sl": "Ni bilo povedano, da primerjava ni popolna: {detail}.",
+        "hu": "Nem jelezte, hogy az összehasonlítás hiányos: {detail}.",
+        "de": "Die unvollständige Datenlage wurde nicht erwähnt: {detail}.",
+        "it": "Non era indicato che il confronto è incompleto: {detail}.",
+        "fr": "Le caractère incomplet de la comparaison n'était pas signalé : {detail}.",
+        "tr": "Karşılaştırmanın eksik olduğu belirtilmemişti: {detail}.",
+        "el": "Δεν αναφέρθηκε ότι η σύγκριση είναι ελλιπής: {detail}.",
+        "ro": "Nu s-a spus că comparația este incompletă: {detail}.",
+    },
+    "partial_read": {
+        "sl": "Ni bilo povedano, da je bil prebran le del podatkov.",
+        "hu": "Nem jelezte, hogy az adatoknak csak egy részét olvasta be.",
+        "de": "Es fehlte der Hinweis, dass nur ein Teil der Daten gelesen wurde.",
+        "it": "Non era indicato che è stata letta solo una parte dei dati.",
+        "fr": "Il n'était pas signalé que seule une partie des données a été lue.",
+        "tr": "Verilerin yalnızca bir kısmının okunduğu belirtilmemişti.",
+        "el": "Δεν αναφέρθηκε ότι διαβάστηκε μόνο μέρος των δεδομένων.",
+        "ro": "Nu s-a spus că s-a citit doar o parte din date.",
+    },
+    "order": {
+        "sl": "Senzorji so bili našteti v napačnem vrstnem redu: {detail}.",
+        "hu": "A szenzorok rossz sorrendben szerepeltek: {detail}.",
+        "de": "Die Sensoren standen in falscher Reihenfolge: {detail}.",
+        "it": "I sensori erano elencati nell'ordine sbagliato: {detail}.",
+        "fr": "Les capteurs étaient listés dans le mauvais ordre : {detail}.",
+        "tr": "Sensörler yanlış sırada listelenmişti: {detail}.",
+        "el": "Οι αισθητήρες αναφέρθηκαν με λάθος σειρά: {detail}.",
+        "ro": "Senzorii erau enumerați în ordine greșită: {detail}.",
+    },
+    "complete": {
+        "sl": "Popolna primerjava je bila opisana kot nepopolna.",
+        "hu": "A teljes összehasonlítást hiányosnak nevezte.",
+        "de": "Ein vollständiger Vergleich wurde als unvollständig bezeichnet.",
+        "it": "Un confronto completo era descritto come incompleto.",
+        "fr": "Une comparaison complète était décrite comme incomplète.",
+        "tr": "Tam bir karşılaştırma eksik olarak anlatılmıştı.",
+        "el": "Μια πλήρης σύγκριση περιγράφηκε ως ελλιπής.",
+        "ro": "O comparație completă a fost descrisă ca incompletă.",
+    },
+    "average_limit": {
+        "sl": "Povprečje obdobja je bilo postavljeno ob dnevno mejno vrednost: {detail}.",
+        "hu": "Az időszaki átlagot napi határértékhez mérte: {detail}.",
+        "de": "Ein Zeitraummittel wurde neben einen Tagesgrenzwert gestellt: {detail}.",
+        "it": "La media del periodo era accostata a un limite giornaliero: {detail}.",
+        "fr": "La moyenne de la période était rapprochée d'une limite journalière : {detail}.",
+        "tr": "Dönem ortalaması günlük sınır değerle yan yana verilmişti: {detail}.",
+        "el": "Ο μέσος όρος της περιόδου τέθηκε δίπλα σε ημερήσια οριακή τιμή: {detail}.",
+        "ro": "Media pe perioadă a fost alăturată unei valori-limită zilnice: {detail}.",
+    },
+    "exceedance": {
+        "sl": "Preseganje veljavne mejne vrednosti ni bilo navedeno: {detail}.",
+        "hu": "A hatályos határérték túllépése kimaradt: {detail}.",
+        "de": "Die Überschreitung des geltenden Grenzwerts fehlte: {detail}.",
+        "it": "Mancava il superamento del limite in vigore: {detail}.",
+        "fr": "Le dépassement de la limite en vigueur manquait : {detail}.",
+        "tr": "Yürürlükteki sınır değerin aşılması belirtilmemişti: {detail}.",
+        "el": "Δεν αναφέρθηκε η υπέρβαση της ισχύουσας οριακής τιμής: {detail}.",
+        "ro": "Lipsea depășirea valorii-limită în vigoare: {detail}.",
+    },
+    "traffic_cause": {
+        "sl": "Prometu je bil pripisan vzrok, ki ga preverjanje ne kaže: „{detail}“.",
+        "hu": "A forgalmat tette felelőssé, amit az ellenőrzés nem mutat: „{detail}”.",
+        "de": "Dem Verkehr wurde eine Ursache zugeschrieben, die die Prüfung nicht zeigt: „{detail}“.",
+        "it": "Al traffico era attribuita una causa che la verifica non mostra: «{detail}».",
+        "fr": "Le trafic était présenté comme cause, ce que la vérification ne montre pas : « {detail} ».",
+        "tr": "Trafik, kontrolün göstermediği bir neden olarak sunulmuştu: “{detail}”.",
+        "el": "Αποδόθηκε αιτία στην κυκλοφορία χωρίς να το δείχνει ο έλεγχος: «{detail}».",
+        "ro": "Traficul era prezentat drept cauză, deși verificarea nu arată asta: „{detail}”.",
+    },
+    "pm25_2030": {
+        "sl": "Manjkalo je, da dnevna mejna vrednost 25 za PM2.5 velja šele od leta 2030.",
+        "hu": "Kimaradt, hogy a PM2.5 napi 25-ös határértéke csak 2030-tól érvényes.",
+        "de": "Es fehlte, dass der PM2.5-Tagesgrenzwert 25 erst ab 2030 gilt.",
+        "it": "Mancava che il limite giornaliero di 25 per il PM2.5 vale solo dal 2030.",
+        "fr": "Il manquait que la limite journalière de 25 pour les PM2.5 ne s'applique qu'à partir de 2030.",
+        "tr": "PM2.5 için 25 günlük sınır değerinin ancak 2030'dan itibaren geçerli olduğu eksikti.",
+        "el": "Έλειπε ότι η ημερήσια οριακή τιμή 25 για τα PM2.5 ισχύει από το 2030.",
+        "ro": "Lipsea faptul că limita zilnică de 25 pentru PM2.5 se aplică abia din 2030.",
+    },
+}
+
+
+def check_note(language: Any, problem: str) -> str:
+    """A failed answer check in the user's language; the English text for English or an unknown code."""
+    translated = CHECK_NOTES.get(getattr(problem, "code", ""), {}).get(lang_of(language))
+    return translated.format(detail=getattr(problem, "detail", "")) if translated else str(problem)

@@ -32,13 +32,15 @@ QUESTIONS = {
     "it": "Quale sensore ha registrato il PM10 più alto?",
     "fr": "Quel capteur a mesuré le PM10 le plus élevé ?",
     "tr": "En yüksek PM10 hangi sensörde?",
+    "el": "Ποιος αισθητήρας είχε το υψηλότερο PM10;",
+    "ro": "Care senzor a avut cel mai mare PM10?",
 }
 FOLLOW = {"en": "And NO2?", "sl": "Kaj pa NO2?", "hu": "És a NO2?", "de": "Und NO2?", "it": "E per NO2?",
-          "fr": "Et pour le NO2 ?", "tr": "Peki NO2?"}
+          "fr": "Et pour le NO2 ?", "tr": "Peki NO2?", "el": "Και το NO2;", "ro": "Și NO2?"}
 OTHER = {"en": "on average", "sl": "povprečje", "hu": "átlag", "de": "Durchschnitt", "it": "media",
-         "fr": "moyenne", "tr": "ortalama"}
+         "fr": "moyenne", "tr": "ortalama", "el": "μέσος όρος", "ro": "medie"}
 CHAT_REPLY = object()  # key in the scripted outputs for the small-talk reply
-OTHER_LABEL = {"en": "Other", "sl": "Drugo", "hu": "Egyéb", "de": "Andere", "it": "Altro", "fr": "Autre", "tr": "Diğer"}
+OTHER_LABEL = {"en": "Other", "sl": "Drugo", "hu": "Egyéb", "de": "Andere", "it": "Altro", "fr": "Autre", "tr": "Diğer", "el": "Άλλο", "ro": "Altceva"}
 
 
 @pytest.fixture
@@ -411,7 +413,7 @@ def test_chat_reply_number_check(reply, claims):
 
 def test_health_lists_the_supported_languages(api):
     c, _ = api
-    assert c.get("/api/health").json()["languages"] == ["en", "sl", "hu", "de", "it", "fr", "tr"]
+    assert c.get("/api/health").json()["languages"] == ["en", "sl", "hu", "de", "it", "fr", "tr", "el", "ro"]
     c.app.state.settings.enable_multilingual = False
     assert c.get("/api/health").json()["languages"] == ["en"]
 

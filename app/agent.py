@@ -17,6 +17,7 @@ from pydantic_ai.settings import ModelSettings
 from app.answer_check import check_answer
 from app.clarify import Clarification, DataScope, Frame, build_clarification
 from app.config import Settings
+from app.evidence_text import check_note
 from app.localization import ui_text
 from app.tools import AirQualityTools
 
@@ -73,6 +74,8 @@ How to answer:
 - Mention data gaps or incomplete comparisons. Do not hide them.
 - Answer in the language of the user's question (English if unsure). Start with the direct answer in one or two
   sentences, then explain what it means for health. Keep it short.
+- In every language keep sensor names, sensor ids and pollutant codes (PM10, PM2.5, NO2, O3) as written.
+- After a traffic check, do not suggest other causes or sources of the pollution that the facts do not show.
 - Do not list URLs, endpoints or fetch times: the app shows the data sources below your answer.
 """
 
@@ -180,9 +183,12 @@ def validate_answer(ctx: RunContext[AgentDeps], output: str | Clarification) -> 
         question = ctx.prompt if isinstance(ctx.prompt, str) else ""
     evidence = tools.evidence
     problems = check_answer(output, question, ctx.messages, evidence.tool_calls, ctx.deps.sensor_context,
-                            wants_comparison=None if frame is None else frame.intent == "compare")
+                            wants_comparison=None if frame is None else frame.intent == "compare",
+                            asked_pollutants=None if frame is None else set(frame.pollutants),
+                            language=None if frame is None else frame.language)
     if problems:
-        evidence.answer_checks.extend(p for p in problems if p not in evidence.answer_checks)
+        shown = [check_note(frame, p) for p in problems]  # the page text; the model gets the instruction
+        evidence.answer_checks.extend(p for p in dict.fromkeys(shown) if p not in evidence.answer_checks)
         raise ModelRetry("Rewrite your answer. Problems found:\n- " + "\n- ".join(problems))
     return output
 
