@@ -121,7 +121,7 @@ def index() -> HTMLResponse:
     # Content fingerprints prevent a refreshed page mixing new markup with old
     # cached scripts or styles after a deployment (or a local development edit).
     html = (STATIC / "index.html").read_text()
-    for name in ("app.css", "sensor-map.css", "sensor-map.js", "app.js"):
+    for name in ("vendor/leaflet/leaflet.css", "vendor/leaflet/leaflet.js", "app.css", "sensor-map.css", "sensor-map.js", "app.js"):
         version = hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:12]
         html = html.replace(f'"static/{name}"', f'"static/{name}?v={version}"')
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})

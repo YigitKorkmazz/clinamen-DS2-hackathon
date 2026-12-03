@@ -65,7 +65,7 @@ With the included sample data, the expected result is **4 days**, with a PM10 pe
 
 Charts, sensors, the selected period, and data quality warnings appear directly below each answer. Open **Data & agent details** for source records, tool arguments, and answer checks. Fetch origin remains available in the API evidence (`sources[].origin`). While a request runs, the chat shows live progress and actual tool executions; it does not display private model reasoning.
 
-**Sensor locations** shows a geographic coordinate overview below the charts. It works offline without map tiles and links each sensor to its street map on OpenStreetMap. Sensors without valid coordinates are reported rather than placed at invented locations.
+**Sensor locations** places all sensors together on an interactive OpenStreetMap street map below the charts. Pan or zoom inside the page, select a marker for details, or open a sensor in a separate OpenStreetMap tab. Leaflet 1.9.4 is bundled locally under `app/static/vendor/leaflet` with its license; street tiles require an internet connection and load when the map is near the viewport. If tiles are unavailable, the sensor links remain usable. Sensors without valid coordinates are reported rather than placed at invented locations.
 
 **Explore further** offers explicit next questions based on the completed analysis: the previous period, a different ranking measure, or supported limit checks. Clicking a suggestion sends the full question through the normal validation flow. Suggestions do not run automatically or silently fill missing parameters. Previous-period suggestions stay within the known data coverage.
 
@@ -231,6 +231,12 @@ Sensor metadata stays in memory for the lifetime of the process. Measurements ar
 
 ```bash
 uv run pytest
+```
+
+The browser map module also has dependency-free Node.js checks:
+
+```bash
+node tests/js/sensor-map.test.cjs
 ```
 
 Tests use sample data, mock HTTP responses, and scripted models. They do not require a running Ollama service or an API key. Coverage includes normalization, pagination, caching, calculations, period selection, answer checks, and the FastAPI flow.

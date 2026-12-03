@@ -126,6 +126,7 @@
     $("input").placeholder = open >= 0 ? (turns[open].clar.ui?.choose_hint || "Choose an option above, or type your answer…") : "Ask about air quality in English…";
     const seen = shown.chat === activeId ? shown.turns : turns.length; // opening a saved chat: no animation
     shown = { chat: activeId, turns: turns.length };
+    window.SensorMap?.destroy($("messages"));
     $("messages").innerHTML = turns.map((t, i) => {
       const fresh = i >= seen ? " new" : "";
       const user = `<li class="msg user${fresh}">${esc(t.q)}</li>`;

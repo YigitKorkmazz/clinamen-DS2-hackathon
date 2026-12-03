@@ -79,7 +79,8 @@ def test_index_page(client):
 
 def test_refreshed_page_requests_new_assets_after_a_change(client, tmp_path, monkeypatch):
     static = main.STATIC
-    for name in ("index.html", "app.css", "sensor-map.css", "sensor-map.js", "app.js"):
+    for name in ("index.html", "vendor/leaflet/leaflet.css", "vendor/leaflet/leaflet.js", "app.css", "sensor-map.css", "sensor-map.js", "app.js"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_bytes((static / name).read_bytes())
     monkeypatch.setattr(main, "STATIC", tmp_path)
     before = client.get("/")
