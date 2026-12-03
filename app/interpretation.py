@@ -8,7 +8,8 @@ with explicit choices. Missing values stay missing in every language.
 import json
 import re
 import unicodedata
-from datetime import date, timedelta
+from collections import Counter
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -18,9 +19,9 @@ from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import UsageLimits
 
-from app.clarify import DataScope, Frame, Intent, Metric, Pending, Period, match_sensors
+from app.clarify import ISO_DATE, DataScope, Frame, Intent, Metric, Pending, Period, match_sensors
 from app.localization import Language, metric_note
-from app.answer_check import requested_pollutants
+from app.answer_check import asks_sensor_comparison, asks_sensor_ranking, requested_pollutants
 
 Pollutant = Literal["pm10", "pm25", "no2", "o3", "pm1"]
 
@@ -88,7 +89,7 @@ ranks_sensors=true for highest/lowest/best/worst questions. 'Highest PM10' alone
 metric=period_average ONLY for an explicit average/mean; highest_hourly ONLY for an explicit single/hourly
 maximum or peak. A daily maximum, median or other unsupported measure sets unsupported_metric=true and metric=null.
 period: latest_week for the latest/last seven days IN THE DATA. previous_period for 'the week before that'
-relative to the preceding request; the backend subtracts seven days. weeks_ago needs weeks_back.
+relative to the preceding request; the backend computes the period of the same length before it. weeks_ago needs weeks_back.
 Use date_range only for dates stated by the user; normalize dates to YYYY-MM-DD (default_year if year omitted).
 Keep the stated date order, including reversed dates. Do NOT calculate dates for relative weeks.
 'Recently' or 'sometime before' is not a precise period: leave period=null.
@@ -99,7 +100,8 @@ For every populated period, metric, pollutants or sensors field, evidence must c
 (period, metric, pollutant, sensor) with a verbatim supporting quote from THIS message.
 follow_up also needs an evidence.relation quote showing continuation. Do not invent supporting quotes.
 Examples: 'Which sensor had the highest PM10?' -> compare, ranks_sensors=true, pollutants=[pm10], period=null,
-metric=null. 'Peki NO2?' / 'Kaj pa NO2?' -> follow_up, pollutants=[no2], other fields empty.
+metric=null. 'Where was the air worst in the most recent week?' -> compare, ranks_sensors=true,
+period latest_week, pollutants=[], metric=null: 'where' asks which sensor/place, so it is never intent=single. 'Peki NO2?' / 'Kaj pa NO2?' -> follow_up, pollutants=[no2], other fields empty.
 'povprečje'/'Durchschnitt'/'moyenne'/'media'/'ortalama' explicitly mean period_average.
 
 Example output object for message 'Which sensor had the highest PM10?':
@@ -141,7 +143,6 @@ def validate_interpretation(value: Interpretation, text: str) -> None:
             if not p.start or not p.end or p.weeks_back is not None:
                 raise ValueError("date_range requires both dates and no weeks_back.")
             # ISO dates need no language understanding: do not let the model change them.
-            from app.clarify import ISO_DATE
             explicit = [date(*(int(n) for n in m)) for m in ISO_DATE.findall(text)]
             if explicit and (p.start != explicit[0] or p.end != explicit[-1]):
                 raise ValueError("Keep the user's explicit ISO dates, in their original order.")
@@ -188,13 +189,36 @@ normalizer = Agent(output_type=ToolOutput(NormalizedMessage, name="normalize_req
 native_normalizer = Agent(output_type=NativeOutput(NormalizedMessage), instructions=NORMALIZE, retries=2)
 
 
+NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+# A number on its own, not part of PM10, NO2 or PM2.5 (ISO dates are checked separately).
+STANDALONE = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)?")
+RANGE_GAP = 8  # 'from 14 to 8', '14. do 8.', '8-14': a short gap between two numbers is a range
+
+
+def _range_pairs(text: str) -> list[tuple[str, str]]:
+    """Consecutive standalone numbers close together, in the order the user wrote them."""
+    text = ISO_DATE.sub(" ", text)
+    found = list(STANDALONE.finditer(text))
+    return [(a[0], b[0]) for a, b in zip(found, found[1:])
+            if a[0] != b[0] and len(text[a.end():b.start()]) <= RANGE_GAP]
+
+
+def _keeps_order(pair: tuple[str, str], numbers: list[str]) -> bool:
+    first = numbers.index(pair[0]) if pair[0] in numbers else len(numbers)
+    return pair[1] in numbers[first + 1:]
+
+
 def validate_normalization(output: NormalizedMessage, original: str) -> None:
-    numbers = lambda text: set(re.findall(r"\d+(?:[.,]\d+)?", text))
-    # Translation must not invent a date, sensor id, pollutant or measurement.
-    if numbers(output.english_message) != numbers(original):
+    english = output.english_message
+    # Translation must not invent a date, sensor id, pollutant or measurement. Count every
+    # occurrence: a set would let '10 in 10' collapse to '10'. Word order may change between
+    # languages, so only numbers written as a range must keep their order ('14 to 8' stays reversed).
+    if Counter(NUMBER.findall(english)) != Counter(NUMBER.findall(original)):
         raise ValueError("Copy all numeric tokens exactly. Do not add, remove or calculate numbers.")
-    from app.clarify import ISO_DATE
-    if ISO_DATE.findall(output.english_message) != ISO_DATE.findall(original):
+    translated = [m[0] for m in STANDALONE.finditer(ISO_DATE.sub(" ", english))]
+    if not all(_keeps_order(pair, translated) for pair in _range_pairs(original)):
+        raise ValueError("Keep numbers in a range in the user's order, even if the range is reversed.")
+    if ISO_DATE.findall(english) != ISO_DATE.findall(original):
         raise ValueError("Copy the ISO dates in the same order, including reversed dates.")
 
 
@@ -291,13 +315,19 @@ def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | 
             frame.period = Period(weeks_back=0)
         elif p.kind == "weeks_ago":
             frame.period = Period(weeks_back=p.weeks_back)
-        elif base and base.period and base.period.start and base.period.end:
-            frame.period = Period(start=base.period.start - timedelta(days=7), end=base.period.end - timedelta(days=7))
+        elif base and base.period and (base.period.weeks_back is not None or (base.period.start and base.period.end)):
+            frame.period = base.period.preceding()
         else:
-            frame.period = Period(weeks_back=(base.period.weeks_back or 0) + 1 if base and base.period else 1)
+            frame.period = Period(weeks_back=1)
     if value.metric:
         frame.metric = value.metric
     if value.unsupported_metric:
         frame.metric, frame.ranks_sensors = None, True
         frame.clarification_note = metric_note(frame.language)
+    if relation == "new" and frame.intent != "inventory" and not frame.sensors and asks_sensor_comparison(text):
+        # 'Where was the air worst?' ranks all sensors. A small model may call it a one-sensor question,
+        # which would ask "which sensor?" instead of the ranking measure. This only ever adds a
+        # required detail (metric, for a superlative); it never fills one.
+        frame.intent = "compare"
+        frame.ranks_sensors = frame.ranks_sensors or asks_sensor_ranking(text)
     return frame, relation

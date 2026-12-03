@@ -170,3 +170,10 @@ def test_a_partial_read_must_be_admitted():
     assert any("Only part of the measurement data" in p for p in problems)
     ok = check_answer("Only part of the data was read, so the PM10 average of 27.4 µg/m³ is incomplete.", "PM10 at sensor 5401?", messages, [{"tool": "summarize_air_quality", "args": {"pollutant": "pm10"}}])
     assert not any("Only part of the measurement data" in p for p in ok)
+
+def test_settled_one_sensor_intent_overrides_comparison_keywords():
+    # The tool gate refuses compare_sensors for a one-sensor request; this check must not demand it.
+    q = "Where was the air worst in the most recent week?"
+    answer = "The PM10 average at the city centre was 27.4 µg/m³."
+    assert any("compared" in p for p in check_answer(answer, q, history(q, SUMMARY), CALL("pm10")))
+    assert check_answer(answer, q, history(q, SUMMARY), CALL("pm10"), wants_comparison=False) == []

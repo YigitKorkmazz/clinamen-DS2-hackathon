@@ -247,6 +247,13 @@ class Period(BaseModel):
             return f"the 7-day week {self.weeks_back} weeks before the most recent 7 days with data" + dates
         return f"{self.start} to {self.end}"
 
+    def preceding(self) -> "Period":
+        """The period of the same length directly before this one ('the week before that')."""
+        if self.weeks_back is not None:
+            return Period(weeks_back=self.weeks_back + 1)
+        length = self.end - self.start + timedelta(days=1)
+        return Period(start=self.start - length, end=self.end - length)
+
     def tool_args(self) -> dict:
         if self.weeks_back is not None:
             return {"weeks_before_latest": self.weeks_back}
@@ -262,10 +269,8 @@ def parse_period(text: str, scope: DataScope | None, base: Period | None = None)
     if m := WEEKS_AGO.search(t):
         return Period(weeks_back=_number_word(m[1]))
     if WEEK_BEFORE.search(t):
-        if base and base.weeks_back is not None:
-            return Period(weeks_back=base.weeks_back + 1)
-        if base and base.start and base.end:
-            return Period(start=base.start - timedelta(days=7), end=base.end - timedelta(days=7))
+        if base and (base.weeks_back is not None or (base.start and base.end)):
+            return base.preceding()
         return Period(weeks_back=1)
     if LATEST_WEEK.search(t):
         return Period(weeks_back=0)

@@ -18,7 +18,8 @@ from pydantic_ai.providers.ollama import OllamaProvider
 
 from app import main
 from app.clarify import Frame, Period
-from app.interpretation import Interpretation, interpret_request, resolve_interpretation
+from app.interpretation import (Interpretation, NormalizedMessage, interpret_request, resolve_interpretation,
+                                validate_normalization)
 from app.config import Settings
 from app.provenance import Evidence
 from app.tools import AirQualityTools
@@ -247,6 +248,68 @@ def test_relative_period_dates_are_calculated_by_python():
         period={"kind": "previous_period"}, evidence={"period": text, "relation": text}), text, None, previous)
     assert frame.period == Period(start=date(2026, 11, 1), end=date(2026, 11, 7))
     assert frame.metric == "highest_hourly"
+
+
+
+@pytest.mark.parametrize("intent", [None, "single"])
+def test_where_was_the_air_worst_ranks_sensors_instead_of_asking_for_one(intent):
+    # llama3.1:8b returned intent=single for this suggested question, so the app asked "Which sensor?".
+    text = "Where was the air worst in the most recent week?"
+    frame, _ = resolve_interpretation(Interpretation(language="en", intent=intent, ranks_sensors=False,
+        period={"kind": "latest_week"}, evidence={"period": "the most recent week"}), text, None)
+    assert (frame.intent, frame.ranks_sensors) == ("compare", True)
+    assert frame.missing() == ["pollutant", "metric"]
+
+
+
+def test_plain_comparison_is_compare_without_asking_for_a_ranking_measure():
+    text = "Compare NO2 across all sensors between 2026-11-08 and 2026-11-14"
+    frame, _ = resolve_interpretation(Interpretation(language="en", intent="single", ranks_sensors=False,
+        pollutants=["no2"], period={"kind": "date_range", "start": "2026-11-08", "end": "2026-11-14"},
+        evidence={"pollutant": "NO2", "period": "between 2026-11-08 and 2026-11-14"}), text, None)
+    assert (frame.intent, frame.ranks_sensors) == ("compare", False)
+    assert frame.missing() == []
+
+def test_ranking_override_never_applies_to_a_follow_up_or_named_sensor():
+    previous = Frame(question="PM10 at the centre", intent="single", sensors=["5401"], pollutants=["pm10"],
+                     period=Period(weeks_back=0))
+    text = "And where was it worst the week before?"
+    frame, _ = resolve_interpretation(Interpretation(language="en", relation="follow_up",
+        period={"kind": "previous_period"}, evidence={"period": "the week before", "relation": "And"}), text, None, previous)
+    assert frame.intent == "single" and frame.sensors == ["5401"]
+
+@pytest.mark.parametrize(("previous", "expected"), [
+    (Period(start=date(2026, 11, 1), end=date(2026, 11, 20)), Period(start=date(2026, 10, 12), end=date(2026, 10, 31))),
+    (Period(start=date(2026, 11, 10), end=date(2026, 11, 10)), Period(start=date(2026, 11, 9), end=date(2026, 11, 9))),
+    (Period(weeks_back=2), Period(weeks_back=3)),
+])
+def test_previous_period_has_the_same_length_and_does_not_overlap(previous, expected):
+    base = Frame(question="earlier", intent="compare", pollutants=["pm10"], metric="period_average", period=previous)
+    text = "And the week before that?"
+    frame, _ = resolve_interpretation(Interpretation(language="en", relation="follow_up",
+        period={"kind": "previous_period"}, evidence={"period": "the week before that", "relation": "And"}),
+        text, None, base)
+    assert frame.period == expected
+    assert Frame.from_text(text, None, base).period == expected  # the legacy parser agrees
+
+
+@pytest.mark.parametrize(("original", "english"), [
+    ("od 14. do 8. novembra", "from 8 to 14 November"),  # a reversed range must stay reversed
+    ("14-8 Kasım", "8-14 November"),
+    ("senzor 10 in senzor 10", "sensor 10"),  # repeated numbers must not collapse
+])
+def test_translation_cannot_reorder_ranges_or_drop_repeated_numbers(original, english):
+    with pytest.raises(ValueError):
+        validate_normalization(NormalizedMessage(language="sl", english_message=english), original)
+
+
+@pytest.mark.parametrize(("original", "english"), [
+    ("od 14. do 8. novembra", "from 14 to 8 November"),
+    ("3 numaralı sensörde PM10 ortalaması", "PM10 average at sensor 3"),  # word order may change
+    ("Primerjaj PM2.5 med 2026-11-14 in 2026-11-08", "Compare PM2.5 between 2026-11-14 and 2026-11-08"),
+])
+def test_faithful_translations_pass_the_number_check(original, english):
+    validate_normalization(NormalizedMessage(language="sl", english_message=english), original)
 
 
 @pytest.mark.parametrize("language", QUESTIONS)
