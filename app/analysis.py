@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import mean
 from typing import Any
 
-from app.repository import Measurement
+from app.repository import Measurement, as_utc
 
 MIN_HOURS_PER_DAY = 18
 MIN_HOURS_PER_8H = 6
@@ -30,7 +30,7 @@ def series_for(rows: list[Measurement], sensor_id: str, pollutant: str) -> list[
     for m in rows:
         if m.sensor_id != sensor_id:
             continue
-        hour = m.time.replace(minute=0, second=0, microsecond=0)
+        hour = as_utc(m.time).replace(minute=0, second=0, microsecond=0)
         seen.add(hour)
         v = m.values.get(pollutant)
         if v is not None:
@@ -39,7 +39,7 @@ def series_for(rows: list[Measurement], sensor_id: str, pollutant: str) -> list[
 
 
 def fmt_time(t: datetime) -> str:
-    return t.strftime("%Y-%m-%d %H:%M UTC")
+    return as_utc(t).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def r1(x: float | None) -> float | None:
@@ -51,12 +51,12 @@ def daily_means(series: list[tuple[datetime, float | None]]) -> dict[date, tuple
     by_day: dict[date, list[float]] = defaultdict(list)
     for t, v in series:
         if v is not None:
-            by_day[t.date()].append(v)
+            by_day[as_utc(t).date()].append(v)
     return {d: ((mean(vs) if len(vs) >= MIN_HOURS_PER_DAY else None), len(vs)) for d, vs in sorted(by_day.items())}
 
 
 def max_daily_8h_means(series: list[tuple[datetime, float | None]]) -> dict[date, float]:
-    hourly = {t.replace(minute=0, second=0, microsecond=0): v for t, v in series if v is not None}
+    hourly = {as_utc(t).replace(minute=0, second=0, microsecond=0): v for t, v in series if v is not None}
     result: dict[date, float] = {}
     for end in sorted(hourly):
         window = [hourly.get(end - timedelta(hours=h)) for h in range(8)]
@@ -173,11 +173,36 @@ def summary_facts(sensor_name: str, s: dict[str, Any]) -> list[str]:
 
 
 def chart_points(
-    series: list[tuple[datetime, float | None]], granularity: str
+    series: list[tuple[datetime, float | None]], granularity: str,
+    start: datetime | None = None, end: datetime | None = None,
 ) -> list[tuple[str, float | None]]:
+    """A regular UTC timeline: missing records and missing boundary periods stay
+    visible as gaps, rather than shortening time or joining across an outage.
+
+    Without explicit bounds, preserve the span from the first to last reading.
+    Tools supply the full requested window, including empty leading/trailing days.
+    """
+    series = sorted((as_utc(t), v) for t, v in series)
+    if not series and (start is None or end is None):
+        return []
+    start = as_utc(start if start is not None else series[0][0])
+    end = as_utc(end if end is not None else series[-1][0])
     if granularity == "hour":
-        return [(t.strftime("%Y-%m-%dT%H:00Z"), r1(v)) for t, v in series]
-    return [(d.isoformat(), r1(m)) for d, (m, _) in daily_means(series).items()]
+        values = {t.replace(minute=0, second=0, microsecond=0): r1(v) for t, v in series}
+        current = start.replace(minute=0, second=0, microsecond=0)
+        last = end.replace(minute=0, second=0, microsecond=0)
+        points = []
+        while current <= last:
+            points.append((current.strftime("%Y-%m-%dT%H:00Z"), values.get(current)))
+            current += timedelta(hours=1)
+        return points
+    values = {d: r1(m) for d, (m, _) in daily_means(series).items()}
+    current, last = start.date(), end.date()
+    points = []
+    while current <= last:
+        points.append((current.isoformat(), values.get(current)))
+        current += timedelta(days=1)
+    return points
 
 
 RANK_KEYS = {

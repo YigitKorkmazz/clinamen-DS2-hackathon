@@ -77,12 +77,46 @@ def test_index_page(client):
     assert 'id="evidencePanel"' not in page
 
 
+def test_refreshed_page_requests_new_assets_after_a_change(client, tmp_path, monkeypatch):
+    static = main.STATIC
+    for name in ("index.html", "vendor/leaflet/leaflet.css", "vendor/leaflet/leaflet.js", "app.css", "sensor-map.css", "sensor-map.js", "app.js"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes((static / name).read_bytes())
+    monkeypatch.setattr(main, "STATIC", tmp_path)
+    before = client.get("/")
+    (tmp_path / "app.js").write_text("// A new deployment\n")
+    after = client.get("/")
+    assert before.text != after.text
+    assert before.headers["cache-control"] == "no-cache"
+    assert 'src="static/sensor-map.js?v=' in after.text
+    assert 'href="static/sensor-map.css?v=' in after.text
+
+
 def test_invented_numbers_are_rejected_and_code_facts_shown(client):
     client.app.state.model = FunctionModel(inventing)
     body = client.post("/api/chat", json={"message": "Which sensor had the highest PM10 average in the most recent week?"}).json()
     assert body["meta"]["fallback"] is True
     assert "999" not in body["answer"] and "Ranking by period average" in body["answer"]
     assert any("999" in c for c in body["evidence"]["answer_checks"])
+
+
+def test_suggested_question_runs_through_the_same_validation_and_tools(client):
+    def facts(messages, info):
+        returns = current_returns(messages)
+        if not returns:
+            return ModelResponse(parts=[ToolCallPart("compare_sensors", {"pollutant": "pm10"})])
+        return ModelResponse(parts=[TextPart("\n".join(returns[-1].content["facts"]))])
+
+    client.app.state.model = FunctionModel(facts)
+    body = client.post("/api/chat", json={"message": "Compare PM10 averages across all sensors in the most recent week."}).json()
+    question = next(q for q in body["follow_ups"] if q["label"] == "Compare hourly peaks")
+    result = client.post("/api/chat", json={"session_id": body["session_id"], "message": question["message"]}).json()
+    args = result["evidence"]["tool_calls"][0]["args"]
+    assert result["type"] == "answer"
+    assert args["rank_by"] == "highest_hourly"
+    assert args["start_date"] == "2026-11-15" and args["end_date"] == "2026-11-21"
+    assert args["pollutant"] == "pm10"
+    assert "Krog" in result["answer"]
 
 
 def stream_events(client, payload):

@@ -654,7 +654,7 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
                 done.period = Period(start=date.fromisoformat(args["start_date"]), end=date.fromisoformat(args["end_date"]))
         if not done.pollutants and args.get("pollutant"):
             done.pollutants = [args["pollutant"]]
-        if not done.metric and args.get("rank_by") and done.ranks_sensors:
+        if not done.metric and call["tool"] == "compare_sensors" and args.get("rank_by"):
             done.metric = args["rank_by"]
         if not done.sensors and call["tool"] == "summarize_air_quality" and args.get("sensor_id"):
             done.sensors = [str(args["sensor_id"])]

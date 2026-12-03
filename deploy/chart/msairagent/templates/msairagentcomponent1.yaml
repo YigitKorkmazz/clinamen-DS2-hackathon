@@ -20,8 +20,8 @@ spec:
       port: 8080
       env: true
     image:
-      name: msairagent
-      tag: "0.1.0"
+      name: {{ .Values.image.name | quote }}
+      tag: {{ .Values.image.tag | quote }}
     service:
       port: 8080
     module:

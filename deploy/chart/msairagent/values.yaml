@@ -1,12 +1,21 @@
 # values
 # Environment variables for the agent container (set at deployment time).
 # Never commit real tokens or API keys here: the hackathon repository is public.
+image:
+  name: msairagent
+  tag: "0.1.0"
 msairagentcomponent1:
   config:
     DATA_MODE: "connector"
-    LLM_PROVIDER: "anthropic"
-    LLM_MODEL: "claude-opus-5-5"
-    ANTHROPIC_API_KEY: ""
+    LLM_PROVIDER: "azure"
+    LLM_MODEL: "gpt-5.4"
+    AZURE_OPENAI_DEPLOYMENT: "gpt-5.4"
+    AZURE_OPENAI_API_VERSION: "2025-04-01-preview"
+    AZURE_OPENAI_USE_RESPONSES: "true"
+    AZURE_OPENAI_REASONING_EFFORT: "low"
+    # Supply these privately at deployment; do not put credentials in the upload.
+    AZURE_OPENAI_ENDPOINT: ""
+    AZURE_OPENAI_API_KEY: ""
     DS2_AIR_SENSORS_URL: ""
     DS2_AIR_SENSORS_TOKEN: ""
     DS2_AIR_MEASUREMENTS_URL: ""

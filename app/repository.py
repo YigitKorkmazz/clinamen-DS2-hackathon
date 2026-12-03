@@ -44,6 +44,11 @@ def fold(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
 
 
+def as_utc(value: datetime) -> datetime:
+    """Naive endpoint timestamps mean UTC; explicit offsets identify an instant."""
+    return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+
+
 def parse_time(value: Any) -> datetime | None:
     if value is None:
         return None
@@ -53,7 +58,7 @@ def parse_time(value: Any) -> datetime | None:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return as_utc(parsed)
 
 
 def to_float(value: Any) -> float | None:
@@ -178,7 +183,7 @@ class AirQualityRepository:
     def default_window(self) -> tuple[datetime, datetime, SourceRecord | None]:
         """The last N calendar days up to the newest reading (inclusive of its hour)."""
         latest, source = self.latest_time()
-        latest = latest or datetime.now(UTC)
+        latest = as_utc(latest or datetime.now(UTC))
         end = latest.replace(minute=59, second=59, microsecond=0)
         first_day = (latest - timedelta(days=self.settings.default_window_days - 1)).date()
         start = datetime(first_day.year, first_day.month, first_day.day, tzinfo=UTC)

@@ -11,22 +11,40 @@ Users ask questions in plain language. The agent selects a Python tool, the tool
 Requirements:
 
 - **uv** and **Python 3.12**. The project requires `>=3.12,<3.13`; uv can download a suitable Python version if needed.
-- A running **Ollama** service and the `llama3.1:8b` model.
-- Internet access for the initial dependency and model downloads.
+- An **Azure OpenAI GPT-5.4 deployment**, its endpoint, and its API key. Local Ollama is also supported below.
+- Internet access for dependency downloads and Azure requests.
 
-After cloning the repository, run these commands from the project directory:
+After cloning, run `uv sync --frozen`. If you do not already have a `.env`, copy the example:
 
 ```bash
-ollama pull llama3.1:8b
-uv sync --frozen
+cp .env.example .env
+```
+
+Edit `.env` with your own Azure details; do not overwrite an existing configured file. Keep the example's `DATA_MODE=sample` for local testing:
+
+```dotenv
+DATA_MODE=sample
+LLM_PROVIDER=azure
+LLM_MODEL=gpt-5.4
+AZURE_OPENAI_DEPLOYMENT=gpt-5.4
+AZURE_OPENAI_ENDPOINT=https://YOUR_RESOURCE.cognitiveservices.azure.com/
+AZURE_OPENAI_API_KEY=YOUR_PRIVATE_KEY
+AZURE_OPENAI_API_VERSION=2025-04-01-preview
+AZURE_OPENAI_USE_RESPONSES=true
+AZURE_OPENAI_REASONING_EFFORT=low
+```
+
+`AZURE_OPENAI_DEPLOYMENT` must match the deployment name in your Azure resource; it can differ from the underlying model name. Replace the placeholders, then start the app:
+
+```bash
 uv run uvicorn app.main:app --port 8080
 ```
 
-If the Ollama desktop app is running, you do not need to start another service. For a terminal-based setup, run `ollama serve` in a separate terminal.
+Open [http://localhost:8080](http://localhost:8080). To check the effective provider, deployment, and data mode, open [the health endpoint](http://localhost:8080/api/health), then send a question to test connectivity.
 
-Open [http://localhost:8080](http://localhost:8080).
+### Local Ollama alternative
 
-**A `.env` file is optional.** The defaults use sample data and local Ollama:
+Without a `.env` or environment overrides, Python defaults remain **sample data + local Ollama**. To switch an Azure-configured `.env` back to local development, set:
 
 ```dotenv
 DATA_MODE=sample
@@ -35,7 +53,7 @@ LLM_MODEL=llama3.1:8b
 OLLAMA_BASE_URL=http://localhost:11434/v1
 ```
 
-`localhost` refers to the computer running the app. Each team member can use the same URL to connect to their own local Ollama service.
+Then run `ollama pull llama3.1:8b` and start the app as above. If the Ollama desktop app is running, no extra service is needed; otherwise run `ollama serve` in another terminal. `localhost` refers to the computer running the app, so each team member can use this URL for their own Ollama service.
 
 ## Try it
 
@@ -45,7 +63,11 @@ Enter this question in the chat:
 
 With the included sample data, the expected result is **4 days**, with a PM10 period average of **47.9 µg/m³**. Daily limit checks are calculated separately from the period average.
 
-Charts, sensors, the selected period, and data quality warnings appear directly below each answer. Open **Data & agent details** for source records, tool arguments, and answer checks. In sample mode, the source is labelled **Sample data**. While a request runs, the chat shows live progress and actual tool executions; it does not display private model reasoning.
+Charts, sensors, the selected period, and data quality warnings appear directly below each answer. Open **Data & agent details** for source records, tool arguments, and answer checks. Fetch origin remains available in the API evidence (`sources[].origin`). While a request runs, the chat shows live progress and actual tool executions; it does not display private model reasoning.
+
+**Sensor locations** places all sensors together on an interactive OpenStreetMap street map below the charts. Pan or zoom inside the page, select a marker for details, or open a sensor in a separate OpenStreetMap tab. Leaflet 1.9.4 is bundled locally under `app/static/vendor/leaflet` with its license; street tiles require an internet connection and load when the map is near the viewport. If tiles are unavailable, the sensor links remain usable. Sensors without valid coordinates are reported rather than placed at invented locations.
+
+**Explore further** offers explicit next questions based on the completed analysis: the previous period, a different ranking measure, or supported limit checks. Clicking a suggestion sends the full question through the normal validation flow. Suggestions do not run automatically or silently fill missing parameters. Previous-period suggestions stay within the known data coverage.
 
 More example questions:
 
@@ -154,8 +176,14 @@ If the file already exists, edit it directly. Restart the app after changing set
 | Variable | Default | Description |
 | --- | --- | --- |
 | `DATA_MODE` | `sample` | `sample`, or `connector` for real data. |
-| `LLM_PROVIDER` | `ollama` | `ollama`, `anthropic`, or `test` for automated tests. |
-| `LLM_MODEL` | `llama3.1:8b` | A model available through the selected provider. |
+| `LLM_PROVIDER` | `ollama` | `azure`, `ollama`, `anthropic`, or `test` for automated tests. The `.env.example` and deployment files select `azure`. |
+| `LLM_MODEL` | `llama3.1:8b` | A model available through the selected provider; Azure uses `AZURE_OPENAI_DEPLOYMENT` when set. |
+| `AZURE_OPENAI_DEPLOYMENT` | Empty | Your Azure deployment name; deployment files use `gpt-5.4`. |
+| `AZURE_OPENAI_ENDPOINT` | Environment only | Azure resource URL. |
+| `AZURE_OPENAI_API_KEY` | Environment only | Private Azure key. |
+| `AZURE_OPENAI_API_VERSION` | `2025-04-01-preview` | Azure API version; Responses requires `2025-03-01-preview` or later. |
+| `AZURE_OPENAI_USE_RESPONSES` | `true` | Set false to use Chat Completions instead. |
+| `AZURE_OPENAI_REASONING_EFFORT` | `low` | Reasoning effort used for interpretation and answers. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Local model API URL. |
 | `LLM_MAX_TOKENS` | `4000` | Model response token limit. |
 | `ENABLE_MULTILINGUAL` | `false` | Experimental multilingual normalization and clarification; keep disabled for the supported English demo. |
@@ -191,7 +219,7 @@ The first version analyses only **air quality sensors** and **air quality measur
    ```
 
 4. Check fields, sensor identifiers, units, time zones, measurement frequency, and pagination. Adapt the normalization rules in `app/repository.py` if needed. Also verify that the first/last-record approach used to find the latest timestamp matches the endpoint's ordering.
-5. Restart the server and ask a question using real data. The answer should show `Connector API`, or `Cached API call` for cached requests.
+5. Restart the server and ask a question using real data. Inspect API evidence: `sources[].origin` should be `api` for a fresh Connector retrieval, or `cache` for cached requests.
 
 The profiler writes results to `.cache/profiles/`. In sample mode, the same command profiles synthetic data without calling real endpoints.
 
@@ -203,6 +231,12 @@ Sensor metadata stays in memory for the lifetime of the process. Measurements ar
 
 ```bash
 uv run pytest
+```
+
+The browser map module also has dependency-free Node.js checks:
+
+```bash
+node tests/js/sensor-map.test.cjs
 ```
 
 Tests use sample data, mock HTTP responses, and scripted models. They do not require a running Ollama service or an API key. Coverage includes normalization, pagination, caching, calculations, period selection, answer checks, and the FastAPI flow.
@@ -249,7 +283,7 @@ curl http://localhost:8080/api/chat \
 
 For follow-up questions, include the previous response's `session_id` in the request body. Interactive API documentation is available at [http://localhost:8080/docs](http://localhost:8080/docs).
 
-`/api/health` reports configuration; it does not independently verify connectivity to Ollama or data endpoints. Send a chat request to check the full flow.
+`/api/health` reports configuration; it does not independently verify connectivity to the model provider or data endpoints. Send a chat request to check the full flow.
 
 ## Docker and Marketplace packaging
 
@@ -266,9 +300,23 @@ dist/msairagent-0.1.0.tar
 dist/msairagent-chart.zip
 ```
 
-The chart in `deploy/chart/msairagent` defines a Flux `HelmRelease` that uses DS2's `ds2modulebase4` chart. Environment variables are supplied through `values.yaml`. If the image tag changes, update `image.tag` in `templates/msairagentcomponent1.yaml` too; the script does not update it automatically.
+The chart in `deploy/chart/msairagent` defines a Flux `HelmRelease` that uses DS2's `ds2modulebase4` chart. The image name and tag come from `values.yaml`. The packaging script sets the requested tag in a temporary chart copy, so the ZIP matches the built image without editing the source chart. It fails early if Docker is unavailable.
 
-The Docker image and chart default to **Connector + Anthropic**. Set endpoints, tokens, the model name, and the API key for deployment. Inside a container, `localhost` refers to the container itself; accessing Ollama on your computer requires an address reachable from that environment.
+The Docker image and chart default to **Connector + Azure GPT-5.4**. The `.env` used on your laptop is excluded from the image. Before deployment, supply the following privately using the organizer's deployment-parameter procedure:
+
+- `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, and your `AZURE_OPENAI_DEPLOYMENT` if it is not `gpt-5.4`.
+- `DS2_AIR_SENSORS_URL`, `DS2_AIR_SENSORS_TOKEN`, `DS2_AIR_MEASUREMENTS_URL`, and `DS2_AIR_MEASUREMENTS_TOKEN`.
+- Any confirmed endpoint-specific settings, such as `MEASUREMENTS_TIME_FILTER` or `AUTH_SCHEME`.
+
+The blank entries in the committed chart are placeholders, not working credentials. Keep real values out of the image, chart ZIP, and public issue. Use the exact deployment that passed local tests. Inside a container, `localhost` refers to the container itself; accessing local Ollama requires an address reachable from that environment.
+
+For a local container smoke test, use an existing private environment file (containing the intended data mode and endpoints):
+
+```bash
+docker run --rm --env-file .env -p 8081:8080 msairagent:0.1.0
+```
+
+Check `http://localhost:8081/api/health` and send a chat request. A successful image build alone does not verify Azure or Connector connectivity. Follow [the readiness checklist and four-minute demo plan](docs/demo.md) before submission.
 
 Keep real tokens and API keys out of the repository and public GitHub issues. `.env` is ignored by Git.
 
@@ -301,7 +349,7 @@ deploy/chart/           DS2 chart for the Marketplace
 ## Current scope and limitations
 
 - Sensor comparison supports period averages and the highest hourly readings. Highest daily averages, medians, and other ranking measures require the user to choose a supported alternative.
-- A comparison uses at most eight sensors; explicit date ranges are limited to approximately two months.
+- Comparisons calculate results for all matching sensors; explicit date ranges are limited to approximately two months.
 - Traffic, bike stations, and district geometries are not yet part of the analysis flow.
 - Chats are stored in the browser's `localStorage`. Model context lives in server memory; successful responses retain the last six user turns. Restarting the server clears that context.
 - References are stored in `knowledge/air_quality_limits.json`. Current and post-2030 rules are distinguished; WHO values have not yet been added. Source: [European Commission air quality standards](https://environment.ec.europa.eu/topics/air/air-quality/eu-air-quality-standards_en).
@@ -311,9 +359,9 @@ deploy/chart/           DS2 chart for the Marketplace
 
 | Situation | What to check |
 | --- | --- |
-| Model connection error | Is Ollama running? Does `ollama list` show the selected model? Is `OLLAMA_BASE_URL` correct? |
+| Model connection error | For Azure, check the endpoint, key, deployment name, and API version. For Ollama, check that the service is running, `ollama list` contains the model, and `OLLAMA_BASE_URL` is correct. |
 | `Address already in use` | Choose another port: `uv run uvicorn app.main:app --port 8081`. |
-| Sources show `Sample data` | The app is using `DATA_MODE=sample`. Configure Connector mode and restart the server. |
+| API evidence reports `origin: sample` | The app is using `DATA_MODE=sample`. Configure Connector mode and restart the server. |
 | `Computed facts shown` | The model's answer failed validation; the app is displaying computed facts. Inspect the checks under **Data & agent details**. |
 | Connector returns 401 / 403 | Check that the token belongs to the dataset, is valid, and uses the required `AUTH_SCHEME`. |
 | No data for the selected dates | Sample data covers November 1–21, 2026. An empty period does not mean zero pollution. |
