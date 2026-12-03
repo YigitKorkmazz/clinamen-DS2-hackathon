@@ -118,6 +118,12 @@ _UI = {
     "compare_sensors": {"en": "Comparing sensors", "sl": "Primerjam senzorje", "hu": "Szenzorok összehasonlítása",
                         "de": "Sensoren werden verglichen", "it": "Confronto dei sensori", "fr": "Comparaison des capteurs",
                         "tr": "Sensörler karşılaştırılıyor"},
+    "check_traffic": {"en": "Checking traffic", "sl": "Preverjam promet", "hu": "A forgalom ellenőrzése",
+                      "de": "Verkehr wird geprüft", "it": "Controllo del traffico", "fr": "Vérification du trafic",
+                      "tr": "Trafik kontrol ediliyor"},
+    "compare_districts": {"en": "Comparing districts", "sl": "Primerjam četrti", "hu": "Városrészek összehasonlítása",
+                          "de": "Stadtteile werden verglichen", "it": "Confronto dei quartieri",
+                          "fr": "Comparaison des quartiers", "tr": "Semtler karşılaştırılıyor"},
     "preparing": {"en": "Preparing answer", "sl": "Pripravljam odgovor", "hu": "A válasz elkészítése",
                   "de": "Antwort wird vorbereitet", "it": "Preparazione della risposta", "fr": "Préparation de la réponse",
                   "tr": "Yanıt hazırlanıyor"},
@@ -137,14 +143,29 @@ _UI = {
         "it": "L'agente non è riuscito a rispondere in modo affidabile. Prova con una domanda più precisa.",
         "fr": "L'agent n'a pas pu répondre de manière fiable. Essayez une question plus précise.",
         "tr": "Asistan buna güvenilir bir yanıt veremedi. Daha belirli bir soru deneyin."},
-    "model_unreachable": {
-        "en": "The language model could not be reached ({error}).",
-        "sl": "Jezikovnega modela ni bilo mogoče doseči ({error}).",
-        "hu": "A nyelvi modell nem érhető el ({error}).",
-        "de": "Das Sprachmodell ist nicht erreichbar ({error}).",
-        "it": "Impossibile raggiungere il modello linguistico ({error}).",
-        "fr": "Le modèle de langage est injoignable ({error}).",
-        "tr": "Dil modeline ulaşılamadı ({error})."},
+    "model_problem": {
+        "en": "{detail}",
+        "sl": "Jezikovni model ni na voljo. Podrobnosti: {detail}",
+        "hu": "A nyelvi modell nem érhető el. Részletek: {detail}",
+        "de": "Das Sprachmodell ist nicht verfügbar. Details: {detail}",
+        "it": "Il modello linguistico non è disponibile. Dettagli: {detail}",
+        "fr": "Le modèle de langage n'est pas disponible. Détails : {detail}",
+        "tr": "Dil modeli kullanılamıyor. Ayrıntılar: {detail}"},
+    "model_not_set_up": {
+        "en": "The language model is not set up.", "sl": "Jezikovni model ni nastavljen.",
+        "hu": "A nyelvi modell nincs beállítva.", "de": "Das Sprachmodell ist nicht eingerichtet.",
+        "it": "Il modello linguistico non è configurato.", "fr": "Le modèle de langage n'est pas configuré.",
+        "tr": "Dil modeli ayarlanmamış."},
+    "rate_limited": {
+        "en": "Too many questions in a short time. Please wait {seconds} seconds.",
+        "sl": "Preveč vprašanj v kratkem času. Počakajte {seconds} s.",
+        "hu": "Túl sok kérdés rövid idő alatt. Kérjük, várjon {seconds} másodpercet.",
+        "de": "Zu viele Fragen in kurzer Zeit. Bitte warten Sie {seconds} Sekunden.",
+        "it": "Troppe domande in poco tempo. Attendi {seconds} secondi.",
+        "fr": "Trop de questions en peu de temps. Veuillez patienter {seconds} secondes.",
+        "tr": "Kısa sürede çok fazla soru soruldu. Lütfen {seconds} saniye bekleyin."},
+    "assumed": {"en": "(assumed)", "sl": "(privzeto)", "hu": "(feltételezett)", "de": "(angenommen)",
+                "it": "(presunto)", "fr": "(supposée)", "tr": "(varsayıldı)"},
     "agent_failed": {
         "en": "The agent failed: {error}.", "sl": "Agent ni uspel: {error}.", "hu": "Az asszisztens hibát jelzett: {error}.",
         "de": "Der Agent ist fehlgeschlagen: {error}.", "it": "L'agente ha avuto un errore: {error}.",
@@ -182,5 +203,9 @@ _UI = {
 
 
 def ui_text(language: str | None, key: str, **values: str) -> str:
-    table = _UI[key]
+    """Server-written text in the page/answer language; English when the language or the key is unknown
+    (an unknown key, e.g. a newly registered tool without a label yet, is shown as the key itself)."""
+    table = _UI.get(key)
+    if table is None:
+        return key
     return table.get(language or "en", table["en"]).format(**values)

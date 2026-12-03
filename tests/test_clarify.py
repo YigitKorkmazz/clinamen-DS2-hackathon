@@ -320,7 +320,7 @@ def test_average_and_single_highest_rankings_are_computed_differently(scope):
     peak = tools.compare_sensors("pm10", weeks_before_latest=0, rank_by="highest_hourly")
     assert [r["sensor_id"] for r in avg["ranking_by_period_average"]] == ["5401", "5402", "5403", "5405", "5404"]
     assert [r["sensor_id"] for r in peak["ranking_by_highest_hourly"]][:2] == ["5404", "5401"]
-    assert peak["ranking_by_highest_hourly"][0]["highest_hourly"] == {"value": 96.0, "time": "2026-11-19 19:00 UTC"}
+    assert peak["ranking_by_highest_hourly"][0]["highest_hourly"] == {"value": 96.0, "time": "2026-11-19 19:00 CET"}
     assert "Ranking by the single highest hourly value" in peak["facts"][0] and "not averages" in peak["facts"][1]
     assert "error" in tools.compare_sensors("pm10", rank_by="median")
 

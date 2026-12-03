@@ -784,14 +784,15 @@
     flush();
     return out.join("");
   }
+  // Times are shown on fixed UTC+1 (CET), the same days the server counts; Etc/GMT-1 is UTC+1.
   function fmtTime(iso) {
     if (!iso) return "";
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return String(iso);
     try {
       return new Intl.DateTimeFormat(lang, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-        timeZone: "UTC", timeZoneName: "short" }).format(date);
-    } catch { return date.toISOString().replace("T", " ").slice(0, 16) + " UTC"; }
+        timeZone: "Etc/GMT-1" }).format(date) + " CET";
+    } catch { return new Date(date.getTime() + 3600000).toISOString().replace("T", " ").slice(0, 16) + " CET"; }
   }
   function shortTitle(text) {
     const full = String(text || i18n("newConversation")).trim().replace(/\s+/g, " ");

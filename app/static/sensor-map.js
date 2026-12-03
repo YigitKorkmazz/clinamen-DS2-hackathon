@@ -11,7 +11,27 @@
   const linkAttributes = 'target="_blank" rel="noopener noreferrer"';
   const maps = new Map();
   // Interface strings come from the translation table in app.js (window.I18n), read at call time.
-  const t = (key, vars) => (window.I18n ? window.I18n.t(key, vars) : key);
+  // English fallback, so the map never shows raw keys if app.js has not set up I18n.
+  const EN = {
+    mapUnavailable: "Sensor locations are unavailable: no valid coordinates were provided.",
+    mapOpenStreet: "{name} — open street map in a new tab",
+    mapTitle: "Sensor locations",
+    mapCaption: "Select a marker for details. Sensor links open the street map in a new tab.",
+    mapRegion: { one: "Street map with {n} sensor", other: "Street map with {n} sensors" },
+    mapLegend: "Sensors on the map",
+    mapMissing: { one: "{n} sensor has no valid coordinates and is not plotted.",
+                  other: "{n} sensors have no valid coordinates and are not plotted." },
+    mapLoadFailed: "The street map could not load. You can still open sensors using the links below.",
+    mapMarker: "{name} — sensor details",
+    mapOpenOsm: "Open in OpenStreetMap",
+    mapAttribution: "{osm} contributors",
+  };
+  const fallback = (key, vars = {}) => {
+    let text = EN[key] ?? key;
+    if (typeof text === "object") text = vars.n === 1 ? text.one : text.other;
+    return text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  };
+  const t = (key, vars) => (window.I18n ? window.I18n.t(key, vars) : fallback(key, vars));
 
   function render(sensors) {
     const all = Array.isArray(sensors) ? sensors : [];

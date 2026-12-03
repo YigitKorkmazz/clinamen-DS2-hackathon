@@ -10,6 +10,7 @@ from statistics import mean
 from typing import Any
 
 from app.repository import Measurement, as_utc
+from app.timeutil import CET, cet_date
 
 MIN_HOURS_PER_DAY = 18
 MIN_HOURS_PER_8H = 6
@@ -39,7 +40,7 @@ def series_for(rows: list[Measurement], sensor_id: str, pollutant: str) -> list[
 
 
 def fmt_time(t: datetime) -> str:
-    return as_utc(t).strftime("%Y-%m-%d %H:%M UTC")
+    return as_utc(t).astimezone(CET).strftime("%Y-%m-%d %H:%M CET")
 
 
 def r1(x: float | None) -> float | None:
@@ -51,7 +52,7 @@ def daily_means(series: list[tuple[datetime, float | None]]) -> dict[date, tuple
     by_day: dict[date, list[float]] = defaultdict(list)
     for t, v in series:
         if v is not None:
-            by_day[as_utc(t).date()].append(v)
+            by_day[cet_date(as_utc(t))].append(v)
     return {d: ((mean(vs) if len(vs) >= MIN_HOURS_PER_DAY else None), len(vs)) for d, vs in sorted(by_day.items())}
 
 
@@ -63,7 +64,8 @@ def max_daily_8h_means(series: list[tuple[datetime, float | None]]) -> dict[date
         valid = [v for v in window if v is not None]
         if len(valid) >= MIN_HOURS_PER_8H:
             m = mean(valid)
-            result[end.date()] = max(result.get(end.date(), m), m)
+            day = cet_date(end)
+            result[day] = max(result.get(day, m), m)
     return result
 
 
@@ -176,7 +178,7 @@ def chart_points(
     series: list[tuple[datetime, float | None]], granularity: str,
     start: datetime | None = None, end: datetime | None = None,
 ) -> list[tuple[str, float | None]]:
-    """A regular UTC timeline: missing records and missing boundary periods stay
+    """A regular hourly or CET-day timeline: missing records and missing boundary periods stay
     visible as gaps, rather than shortening time or joining across an outage.
 
     Without explicit bounds, preserve the span from the first to last reading.
@@ -193,11 +195,11 @@ def chart_points(
         last = end.replace(minute=0, second=0, microsecond=0)
         points = []
         while current <= last:
-            points.append((current.strftime("%Y-%m-%dT%H:00Z"), values.get(current)))
+            points.append((current.astimezone(CET).strftime("%Y-%m-%dT%H:00"), values.get(current)))
             current += timedelta(hours=1)
         return points
     values = {d: r1(m) for d, (m, _) in daily_means(series).items()}
-    current, last = start.date(), end.date()
+    current, last = cet_date(start), cet_date(end)
     points = []
     while current <= last:
         points.append((current.isoformat(), values.get(current)))

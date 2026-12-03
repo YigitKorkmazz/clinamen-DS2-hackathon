@@ -1,4 +1,4 @@
-"""One Pydantic AI agent with three tools. The model picks tools and explains
+"""One Pydantic AI agent with five tools. The model picks tools and explains
 results; numbers, sources and timestamps come from the tools (see tools.py),
 and the final answer is checked against the tool results (answer_check.py).
 
@@ -28,11 +28,25 @@ How to work:
 - Always get numbers from the tools. Never invent, estimate or recalculate numbers yourself.
 - Use find_sensors to see which sensors exist and where they are. Use summarize_air_quality for
   one sensor and compare_sensors to compare several sensors.
+- Use check_traffic when the user asks whether traffic explains or caused the pollution ("Was it the
+  traffic?"). It joins the air readings hour by hour with the nearest traffic counter. Pass the sensor
+  the user is asking about; omit it to check every sensor.
+- Use compare_districts to compare city districts (neighbourhoods) instead of single sensors.
+- A check_traffic result has a `verdict` with an `overall` label. Lead your answer with it, in plain
+  words, then add one or two supporting numbers from the facts. traffic_does_not_explain = say that traffic
+  does NOT explain the high days (their traffic was ordinary or lower, or no day stood out).
+  traffic_may_have_contributed = say it may have contributed. mixed = no clear answer.
+  insufficient_data = say the data cannot tell. Never say traffic caused the pollution: the data shows
+  whether the two move together, not why. Do not describe the facts as a report.
 - Pollutant codes are pm10, pm25, no2, o3 and pm1. Always use the pollutant the user asked about.
   If it is not measured or has no data, say so; never answer with a different pollutant.
 - Periods: weeks_before_latest counts 7-day weeks back from the newest data (0 = the most recent
   7 days with data, 1 = the 7 days before that). Never work out dates yourself.
 - The data can be older than today: say "the most recent data", not "today".
+- Times and days are CET (UTC+1), the clock of Murska Sobota; a day runs from midnight to midnight CET.
+- If the settled details mark the period as ASSUMED, say so in one short sentence (for example
+  "You did not give a period, so I used the most recent 7 days with data").
+- If a fact starts with WARNING (the data could only be read in part), tell the user that first.
 - If a tool returns an error, fix the arguments and try again, or explain the problem.
 
 Missing details (never guess them):
@@ -230,12 +244,60 @@ def compare_sensors(
                       pollutant, sensor_ids, start_date, end_date, weeks_before_latest, rank_by)
 
 
-def build_model(settings: Settings) -> tuple[Model, ModelSettings]:
+@agent.tool
+def check_traffic(
+    ctx: RunContext[AgentDeps],
+    pollutant: str,
+    sensor_id: str | list[str] | None = None,
+    weeks_before_latest: int | str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> dict:
+    """Check whether a pollutant follows traffic: joins a sensor's hourly readings with the nearest traffic
+    counter, and says whether the worst days and the worst hour had unusual traffic.
+
+    Args:
+        pollutant: Pollutant code: pm10, pm25, no2, o3 or pm1.
+        sensor_id: Optional sensor id, for example "5401". Omit to check every sensor.
+        weeks_before_latest: 0 = the most recent 7 days with data, 1 = the 7 days before that, and so on.
+        start_date: Only when the user gives dates: first day, YYYY-MM-DD.
+        end_date: Only when the user gives dates: last day, YYYY-MM-DD.
+    """
+    return _call_tool(ctx, "check_traffic", ctx.deps.tools.check_traffic,
+                      pollutant, sensor_id, start_date, end_date, weeks_before_latest)
+
+
+@agent.tool
+def compare_districts(
+    ctx: RunContext[AgentDeps],
+    pollutant: str,
+    weeks_before_latest: int | str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    rank_by: str | None = None,
+) -> dict:
+    """Compare city districts for one pollutant: which sensors lie in each district, the district values,
+    districts without a sensor, and how much traffic is counted there.
+
+    Args:
+        pollutant: Pollutant code: pm10, pm25, no2, o3 or pm1.
+        weeks_before_latest: 0 = the most recent 7 days with data, 1 = the 7 days before that, and so on.
+        start_date: Only when the user gives dates: first day, YYYY-MM-DD.
+        end_date: Only when the user gives dates: last day, YYYY-MM-DD.
+        rank_by: "period_average" (average over the period) or "highest_hourly" (single highest hourly reading).
+    """
+    return _call_tool(ctx, "compare_districts", ctx.deps.tools.compare_districts,
+                      pollutant, start_date, end_date, weeks_before_latest, rank_by)
+
+
+def build_model(settings: Settings, model_name: str | None = None) -> tuple[Model, ModelSettings]:
+    """model_name overrides LLM_MODEL (used for the optional smaller extraction model)."""
+    name = model_name or settings.model_name
     if settings.llm_provider == "anthropic":
         from pydantic_ai.models.anthropic import AnthropicModel
 
         # Reads ANTHROPIC_API_KEY. No temperature: current Claude models reject sampling params.
-        return AnthropicModel(settings.llm_model), ModelSettings(max_tokens=settings.llm_max_tokens)
+        return AnthropicModel(name), ModelSettings(max_tokens=settings.llm_max_tokens)
     if settings.llm_provider == "azure":
         from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
         from pydantic_ai.providers.azure import AzureProvider
@@ -249,13 +311,13 @@ def build_model(settings: Settings) -> tuple[Model, ModelSettings]:
         model_class = OpenAIResponsesModel if settings.azure_openai_use_responses else OpenAIChatModel
         # Reasoning models reject temperature. max_tokens includes reasoning tokens, so keep effort low:
         # the model only picks tools and phrases code-computed facts.
-        return model_class(settings.model_name, provider=provider), ModelSettings(
+        return model_class(name, provider=provider), ModelSettings(
             max_tokens=settings.llm_max_tokens, openai_reasoning_effort=settings.azure_openai_reasoning_effort)
     if settings.llm_provider == "ollama":
         from pydantic_ai.models.ollama import OllamaModel
         from pydantic_ai.providers.ollama import OllamaProvider
 
-        model = OllamaModel(settings.llm_model, provider=OllamaProvider(base_url=settings.ollama_base_url))
+        model = OllamaModel(name, provider=OllamaProvider(base_url=settings.ollama_base_url))
         return model, ModelSettings(max_tokens=settings.llm_max_tokens, temperature=0.1)
     from pydantic_ai.models.test import TestModel
 

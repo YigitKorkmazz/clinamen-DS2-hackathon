@@ -8,7 +8,10 @@ Response shapes vary per dataset, so extraction is deliberately tolerant.
 
 import hashlib
 import json
+import math
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -109,13 +112,21 @@ class ConnectorClient:
         fetched_at = datetime.now(UTC)
 
         page = start_page
+        prefetched: dict[int, Any] = {}
         while True:
-            body = self._get(key, url, token, {**params, "page": page, "pageSize": size})
+            if page in prefetched:
+                body = prefetched.pop(page)
+            else:
+                body = self._get(key, url, token, {**params, "page": page, "pageSize": size})
             pages += 1
             if first_body is None:
                 first_body = body
             page_items, page_total, paginated = extract_items(body)
             total = page_total if page_total is not None else total
+            if pages == 2 and not prefetched and previous_page is not None and page_items != previous_page:
+                # Page 2 differs from page 1, so the endpoint honours the page parameter: read the
+                # rest in parallel. This only fills `prefetched`; the loop below runs exactly as before.
+                prefetched = self._prefetch(key, url, token, params, size, page + 1, total, len(previous_page), limit - pages)
 
             if previous_page is not None and page_items == previous_page:
                 # The endpoint ignores the page parameter: we cannot read further.
@@ -148,6 +159,33 @@ class ConnectorClient:
             "truncated": truncated,
             "first_body": first_body,
         }
+
+    def _prefetch(self, key, url, token, params, size, first_page, total, per_page, budget) -> dict[int, Any]:
+        """Fetch pages first_page.. in parallel (at most `budget` of them, fewer than FETCH_WORKERS at a time).
+
+        Best effort: a page that fails is simply left out, and the sequential loop in _download then
+        requests it itself, so errors, retries and truncation behave exactly as without prefetching."""
+        workers = self.settings.fetch_workers
+        if workers <= 1 or not isinstance(total, int) or per_page <= 0 or budget <= 0:
+            return {}
+        last_page = math.ceil(total / per_page)
+        wanted = list(range(first_page, min(last_page, first_page + budget - 1) + 1))
+        if len(wanted) < 2:
+            return {}
+        stop = threading.Event()  # first failure (429, timeout, 5xx...) stops further parallel requests
+
+        def one(page: int) -> tuple[int, Any]:
+            if stop.is_set():
+                return page, None
+            try:
+                return page, self._get(key, url, token, {**params, "page": page, "pageSize": size})
+            except DataSourceError:
+                stop.set()
+                return page, None
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            fetched = dict(pool.map(one, wanted))
+        return {p: b for p, b in fetched.items() if b is not None}
 
     def _get(self, key: str, url: str, token: str, params: dict[str, Any]) -> Any:
         scheme = self.settings.auth_scheme.strip()

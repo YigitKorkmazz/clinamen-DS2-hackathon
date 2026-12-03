@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -28,13 +28,18 @@ from app.clarify import (
     DataScope,
     Frame,
     Pending,
+    Period,
     ReplyProblem,
     apply_option,
     backend_question,
     period_problem,
+    for_follow_up,
     resolved_values,
 )
 from app.config import get_settings
+from app.errors import describe_model_failure, describe_startup_failure
+from app.health import probe_data, probe_model
+from app.ratelimit import RateLimiter
 from app.connector import ConnectorClient, DataSourceError
 from app.datasets import DatasetNotConfigured, configured_keys
 from app.provenance import Evidence
@@ -98,7 +103,18 @@ async def lifespan(app: FastAPI):
         client = ConnectorClient(settings)
     app.state.settings = settings
     app.state.repo = AirQualityRepository(client, settings)
-    app.state.model, app.state.model_settings = build_model(settings)
+    # A missing key or a bad provider must not stop the app from starting: the page, /api/health and
+    # a plain explanation of what to fix stay available (the deployed agent is judged after the event).
+    app.state.model, app.state.model_settings, app.state.model_error = None, None, None
+    app.state.extraction_model = None  # None = use the main model
+    try:
+        app.state.model, app.state.model_settings = build_model(settings)
+        if settings.llm_extraction_model and settings.llm_extraction_model != settings.llm_model:
+            app.state.extraction_model, _ = build_model(settings, settings.llm_extraction_model)
+    except Exception as exc:  # noqa: BLE001 - reported through /api/health and as a clear 503 on chat
+        app.state.model_error = describe_startup_failure(exc, settings)
+        log.error("language model not available: %s", app.state.model_error)
+    app.state.limiter = RateLimiter(settings.rate_limit_per_minute)
     app.state.sessions: dict[str, Session] = {}
     yield
     client.close()
@@ -130,17 +146,28 @@ def index() -> HTMLResponse:
 
 
 @app.get("/api/health")
-def health() -> dict:
+def health(probe: bool = False) -> dict:
+    """Instant and offline by default (safe as a container probe). ?probe=true asks the Connector
+    and the model server for real and says what is wrong, if anything."""
     s = app.state.settings
-    return {
-        "status": "ok",
+    body = {
+        "status": "ok" if app.state.model is not None else "degraded",
         "data_mode": s.data_mode,
         "llm_provider": s.llm_provider,
-        "llm_model": s.model_name,
+        "llm_model": s.model_name if s.llm_provider != "test" else "test",
+        "model_ready": app.state.model is not None,
         "configured_datasets": configured_keys(s),
         "enable_multilingual": s.enable_multilingual,
         "languages": list(LANGUAGES) if s.enable_multilingual else ["en"],
     }
+    if app.state.model_error:
+        body["model_error"] = app.state.model_error
+    if probe:
+        body["data"] = probe_data(app.state.repo)
+        body["model"] = probe_model(s, app.state.model_error)
+        if not body["model"]["ok"] or not all(d["ok"] or d.get("optional") for d in body["data"].values()):
+            body["status"] = "degraded"
+    return body
 
 
 def _meta(**extra) -> dict:
@@ -185,18 +212,40 @@ def _scope() -> DataScope | None:
         return None
 
 
+def _model_problem(language: str, detail: str) -> str:
+    """Why the language model cannot be used. The diagnosis names settings (ANTHROPIC_API_KEY, OLLAMA_BASE_URL, ...)
+    and stays as written; other languages get a localized sentence in front of it."""
+    return ui_text(language, "model_problem", detail=detail)
+
+
+def _throttle(request: Request | None, language: str | None = None) -> None:
+    """429 when one client asks too fast (RATE_LIMIT_PER_MINUTE; 0 = off)."""
+    limiter = getattr(app.state, "limiter", None)
+    if request is None or limiter is None:
+        return
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    client = forwarded or (request.client.host if request.client else "unknown")
+    wait = limiter.check(client)
+    if wait:
+        language = language_or_default(language if app.state.settings.enable_multilingual else "en")
+        raise HTTPException(429, detail=ui_text(language, "rate_limited", seconds=str(int(wait))),
+                            headers={"Retry-After": str(int(wait))})
+
+
 @app.post("/api/chat")
-async def chat(req: ChatRequest) -> dict:
+async def chat(req: ChatRequest, request: Request = None) -> dict:
+    _throttle(request, req.language)
     return await _chat(req)
 
 
 @app.post("/api/chat/stream")
-async def chat_stream(req: ChatRequest) -> StreamingResponse:
+async def chat_stream(req: ChatRequest, request: Request = None) -> StreamingResponse:
     """NDJSON: real progress events followed by exactly one result or error.
 
     Keep /api/chat's JSON contract for scripts. This route runs the same logic;
     tool callbacks can originate in worker threads, so marshal them onto the loop.
     """
+    _throttle(request, req.language)
     req = req.model_copy(update={"session_id": req.session_id or uuid.uuid4().hex})
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[dict] = asyncio.Queue()
@@ -244,9 +293,12 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
         if progress:
             progress({"type": "step", "id": id, "label": label, "state": state})
 
+    page = language_or_default(req.language if app.state.settings.enable_multilingual else "en")
+    if app.state.model is None:
+        detail = _model_problem(page, app.state.model_error) if app.state.model_error else ui_text(page, "model_not_set_up")
+        raise HTTPException(503, detail=detail)
     session_id = req.session_id or uuid.uuid4().hex
     session = _session(session_id)
-    page = language_or_default(req.language if app.state.settings.enable_multilingual else "en")
     consumed: Pending | None = None  # restored if the run fails, so the user can answer again
 
     # Consume an open question before any await: stale/double option replies cannot run twice.
@@ -268,8 +320,9 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
             text = ((req.reply.text if req.reply else req.message) or "").strip()
             if not text and pending:
                 raise ReplyProblem(labels(pending.frame.language)["missing_answer"])
-            frame, relation = await interpret_request(text, scope, app.state.model, app.state.model_settings,
-                                               session.last_frame, pending, force_reply=bool(req.reply),
+            frame, relation = await interpret_request(text, scope, app.state.extraction_model or app.state.model,
+                                                      app.state.model_settings,
+                                                      session.last_frame, pending, force_reply=bool(req.reply),
                                                multilingual=app.state.settings.enable_multilingual,
                                                ui_language=page)
     except ReplyProblem as exc:
@@ -280,7 +333,11 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
     except UnsupportedLanguage as exc:
         session.pending = consumed
         raise HTTPException(422, detail=str(exc)) from None
-    except (ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded, ValueError) as exc:
+    except ModelAPIError as exc:
+        session.pending = consumed
+        log.warning("model unavailable during request interpretation: %s", type(exc).__name__)
+        raise HTTPException(503, detail=_model_problem(page, describe_model_failure(exc, app.state.settings))) from None
+    except (UnexpectedModelBehavior, UsageLimitExceeded, ValueError) as exc:
         session.pending = consumed
         log.warning("request interpretation failed: %s", type(exc).__name__)
         raise HTTPException(502, detail=ui_text(page, "not_understood")) from None
@@ -308,6 +365,9 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
         frame.period = None
         return _ask(session_id, session, backend_question(frame, scope, {"period"},
                     period_note(frame.language, problem, scope), "period"), frame)
+    if (app.state.settings.assume_latest_week and not frame.period and frame.intent != "inventory"):
+        frame.period = Period(weeks_back=0)
+        frame.assumed = [*frame.assumed, "period"]
     if frame.missing():
         return _ask(session_id, session, backend_question(frame, scope, note=frame.clarification_note), frame)
 
@@ -339,7 +399,8 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
             session.pending = session.pending or consumed
             raise HTTPException(502, detail=ui_text(language, "no_answer"))
         # The model could not produce an answer that passes the checks: show the code-written facts.
-        session.last_frame = resolved_values(frame, evidence.tool_calls)
+        done = resolved_values(frame, evidence.tool_calls)
+        session.last_frame = for_follow_up(done)
         return {
             "session_id": session_id,
             "type": "answer",
@@ -354,7 +415,7 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
     except ModelAPIError as exc:
         log.exception("model error")
         session.pending = session.pending or consumed
-        raise HTTPException(502, detail=ui_text(language, "model_unreachable", error=type(exc).__name__))
+        raise HTTPException(503, detail=_model_problem(language, describe_model_failure(exc, app.state.settings)))
     except AgentRunError as exc:
         log.exception("agent error")
         session.pending = session.pending or consumed
@@ -364,13 +425,14 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
         # Questions stay out of the model history; the frame carries what was settled.
         return _ask(session_id, session, result.output, frame)
     session.messages = trim_history(result.all_messages())
-    session.last_frame = resolved_values(frame, evidence.tool_calls)
+    done = resolved_values(frame, evidence.tool_calls)
+    session.last_frame = for_follow_up(done)
     return {
         "session_id": session_id,
         "type": "answer",
         "answer": result.output,
         "evidence": evidence.model_dump(mode="json"),
-        "settled": session.last_frame.settled_summary(scope),
+        "settled": done.settled_summary(scope),
         "follow_ups": follow_ups(session.last_frame, scope, evidence),
         "language": language,
         "meta": _meta(),

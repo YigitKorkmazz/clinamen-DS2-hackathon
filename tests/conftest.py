@@ -10,6 +10,14 @@ from app import main
 from app.clarify import Frame, Period, answer_with_text, is_follow_up, text_answers_pending
 
 
+@pytest.fixture(autouse=True)
+def ask_for_the_period(monkeypatch):
+    """The clarification tests are about the gate that asks for a missing period. The app's default
+    (ASSUME_LATEST_WEEK=true) is tested in test_robustness.py."""
+    monkeypatch.setenv("ASSUME_LATEST_WEEK", "false")
+    main.get_settings.cache_clear()
+
+
 @pytest.fixture
 def scripted_interpretation(monkeypatch):
     async def understand(text, scope, model, settings, previous=None, pending=None, force_reply=False, multilingual=False, ui_language=None):

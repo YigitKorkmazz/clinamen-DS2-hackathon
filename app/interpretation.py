@@ -88,11 +88,17 @@ chat = a greeting, thanks, small talk, or a question about you or what you can d
 in it ('hi', 'thanks!', 'who are you?', 'what can you do?'). For chat leave every other field empty.
 intent: inventory = list/explain available sensors; compare = compare/rank sensors; single = one sensor.
 Set intent=null for a short reply/follow-up that does not change it.
+A question about city districts or neighbourhoods ('Which district has the worst air?') is intent=compare.
+'Was it the traffic?' / 'Is traffic to blame?' right after an answer is relation=follow_up with intent=null
+(evidence.relation = a verbatim quote such as 'Was it the traffic'); a new traffic question naming a place is
+intent=single with that sensor.
 ranks_sensors=true for highest/lowest/best/worst questions. 'Highest PM10' alone does NOT specify metric.
 metric=period_average ONLY for an explicit average/mean; highest_hourly ONLY for an explicit single/hourly
 maximum or peak. A daily maximum, median or other unsupported measure sets unsupported_metric=true and metric=null.
 period: latest_week for the latest/last seven days IN THE DATA. previous_period for 'the week before that'
 relative to the preceding request; the backend computes the period of the same length before it. weeks_ago needs weeks_back.
+With NO preceding request, 'the previous week' / 'the week before last' is weeks_ago with weeks_back=1 (counted back from
+the latest week in the data); 'this week', 'last week' and 'the latest week' are latest_week. Quote the phrase as evidence.
 Use date_range only for dates stated by the user; normalize dates to YYYY-MM-DD (default_year if year omitted).
 Keep the stated date order, including reversed dates. Do NOT calculate dates for relative weeks.
 'Recently' or 'sometime before' is not a precise period: leave period=null.
