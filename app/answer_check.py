@@ -232,6 +232,12 @@ def asks_sensor_comparison(question: str) -> bool:
     return any(w in q for w in COMPARE_WORDS) and any(w in q for w in SCOPE_WORDS)
 
 
+def asks_sensor_ranking(question: str) -> bool:
+    """A comparison with a superlative ('highest', 'worst'): it needs a ranking measure. Plain 'compare' does not."""
+    q = fold(question)
+    return asks_sensor_comparison(question) and any(w in q for w in COMPARE_WORDS if w != "compar")
+
+
 def check_answer(
     answer: str,
     question: str,

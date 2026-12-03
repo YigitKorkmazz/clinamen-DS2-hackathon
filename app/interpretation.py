@@ -21,7 +21,7 @@ from pydantic_ai.usage import UsageLimits
 
 from app.clarify import ISO_DATE, DataScope, Frame, Intent, Metric, Pending, Period, match_sensors
 from app.localization import Language, metric_note
-from app.answer_check import asks_sensor_comparison, requested_pollutants
+from app.answer_check import asks_sensor_comparison, asks_sensor_ranking, requested_pollutants
 
 Pollutant = Literal["pm10", "pm25", "no2", "o3", "pm1"]
 
@@ -327,6 +327,7 @@ def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | 
     if relation == "new" and frame.intent != "inventory" and not frame.sensors and asks_sensor_comparison(text):
         # 'Where was the air worst?' ranks all sensors. A small model may call it a one-sensor question,
         # which would ask "which sensor?" instead of the ranking measure. This only ever adds a
-        # required detail (metric); it never fills one.
-        frame.intent, frame.ranks_sensors = "compare", True
+        # required detail (metric, for a superlative); it never fills one.
+        frame.intent = "compare"
+        frame.ranks_sensors = frame.ranks_sensors or asks_sensor_ranking(text)
     return frame, relation
