@@ -140,10 +140,21 @@
         ? `<ul class="answer-notes" aria-label="Data notes">${ev.warnings.map((w) => `<li>${icon.alert}<span>${esc(w)}</span></li>`).join("")}</ul>` : "";
       const data = ev && !t.pending ? renderEvidence(t) : "";
       const agentFresh = fresh || (t.arrived ? " new" : "");
-      return user + `<li class="msg agent${agentFresh}${t.error ? " error" : ""}${t.clar ? " clarify" : ""}"><div class="avatar" aria-hidden="true">${icon.swerve}</div><div class="answer">${body}${notes}${data}</div></li>`;
+      const followUps = !t.pending && !t.error && !t.clar && t.followUps?.length
+        ? `<div class="follow-ups" role="group" aria-label="Suggested next questions"><p>Explore further</p>${t.followUps.map((q, j) =>
+          `<button type="button" class="follow-up" data-follow-turn="${i}" data-follow-index="${j}" title="${esc(q.message)}"${busy ? " disabled" : ""}>${esc(q.label)}<span aria-hidden="true">↗</span></button>`).join("")}</div>` : "";
+      return user + `<li class="msg agent${agentFresh}${t.error ? " error" : ""}${t.clar ? " clarify" : ""}"><div class="avatar" aria-hidden="true">${icon.swerve}</div><div class="answer">${body}${notes}${data}${followUps}</div></li>`;
     }).join("");
+    window.SensorMap?.mount($("messages"));
     const scroller = $("scroller");
-    scroller.scrollTop = turns.length ? scroller.scrollHeight : 0;
+    if (!turns.length) scroller.scrollTop = 0;
+    else if (turns.at(-1).pending) scroller.scrollTop = scroller.scrollHeight;
+    else {
+      // A chart and map can make a reply tall: start at its question so the
+      // actual answer is visible first, with supporting visuals directly below.
+      const question = $("messages").lastElementChild?.previousElementSibling;
+      if (question) scroller.scrollTop += question.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 20;
+    }
   }
 
   function render() { renderHistory(); renderChat(); }
@@ -221,6 +232,7 @@
     // but display an identical chart only once.
     const uniqueCharts = [...new Map(ev.charts.map((c) => [JSON.stringify(c), c])).values()];
     const charts = uniqueCharts.map((c) => `<figure class="inline-chart"><figcaption>${esc(c.title)} <small>${esc(c.unit)}</small></figcaption><div class="chart-card">${chartSVG(c)}</div></figure>`).join("");
+    const map = window.SensorMap?.render(ev.sensors, { sample: ev.sources.some((s) => s.origin === "sample") }) || "";
     if (ev.key_facts && ev.key_facts.length) parts.push(`<div class="ev-block"><h3>Computed facts</h3><ul class="facts">${ev.key_facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
     if (ev.sensors.length) parts.push(`<div class="ev-block"><h3>Sensors</h3><table class="ev-table"><tr><th>ID</th><th>Name</th><th>Area</th></tr>${
       ev.sensors.map((s) => `<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${esc(s.area)}</td></tr>`).join("")}</table></div>`);
@@ -232,7 +244,7 @@
     if (ev.answer_checks && ev.answer_checks.length) parts.push(`<div class="ev-block"><h3>Answer checks</h3><p class="fine">The first draft of this answer failed these checks and was rewritten:</p><ul class="facts">${ev.answer_checks.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
     if (ev.tool_calls.length) parts.push(`<div class="ev-block steps"><h3>Agent steps</h3>${ev.tool_calls.map((t) => `<code>${esc(t.tool)}(${esc(JSON.stringify(t.args))})</code>`).join("")}</div>`);
     if (turn.steps?.length) parts.push(`<div class="ev-block"><h3>Activity</h3>${stepList(turn.steps)}</div>`);
-    return `<section class="answer-data" aria-label="Data behind the answer">${summary}<div class="answer-origins">${origins}${turn.fallback ? '<span class="chip warn-chip">Computed facts shown</span>' : ""}</div>${charts}
+    return `<section class="answer-data" aria-label="Data behind the answer">${summary}<div class="answer-origins">${origins}${turn.fallback ? '<span class="chip warn-chip">Computed facts shown</span>' : ""}</div>${charts}${map}
       <details class="answer-details"><summary>${icon.layers}Data &amp; agent details · ${ev.sources.length} source${ev.sources.length === 1 ? "" : "s"}</summary><div class="details-body">${parts.join("") || "No data sources were used."}</div></details></section>`;
   }
 
@@ -302,7 +314,7 @@
       chat.sessionId = body.session_id;
       chat.turns.forEach((t) => { if (t !== turn && isOpen(t)) t.closed = true; }); // the server keeps one open question
       if (body.type === "clarification") turn.clar = body.clarification;
-      else { turn.a = body.answer; turn.evidence = body.evidence; turn.settled = body.settled || null; turn.fallback = !!(body.meta && body.meta.fallback); }
+      else { turn.a = body.answer; turn.evidence = body.evidence; turn.settled = body.settled || null; turn.fallback = !!(body.meta && body.meta.fallback); turn.followUps = body.follow_ups || []; }
     } catch (err) {
       if (stale && source) { // an old option: nothing was run, so do not leave a turn for it
         chat.turns.splice(chat.turns.indexOf(turn), 1);
@@ -389,6 +401,13 @@
     if (item) openChat(item.dataset.id);
   });
   $("messages").addEventListener("click", (e) => {
+    const follow = e.target.closest("[data-follow-turn]");
+    if (follow) {
+      if (busy || follow.disabled) return;
+      const question = active()?.turns[Number(follow.dataset.followTurn)]?.followUps?.[Number(follow.dataset.followIndex)];
+      if (question) send(question.message);
+      return;
+    }
     const choice = e.target.closest(".choice");
     if (choice) {
       if (choice.disabled || busy) return;

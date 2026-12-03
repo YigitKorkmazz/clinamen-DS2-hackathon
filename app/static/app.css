@@ -305,6 +305,12 @@ svg { display: block; }
 .answer-context dt { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .answer-context dd { margin: 2px 0 0; font-size: 14px; line-height: 1.5; }
 .answer-context .context-sensor { grid-column: 1 / -1; }
+.follow-ups { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.answer .follow-ups > p { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--muted); }
+.follow-up { display: inline-flex; align-items: center; gap: 12px; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--teal); font-size: 13px; text-align: left; }
+.follow-up span { margin-left: auto; }
+.follow-up:hover:not(:disabled) { border-color: var(--teal); background: var(--teal-soft); }
+.follow-up:disabled { cursor: wait; opacity: .5; }
 .answer-origins { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 .inline-chart { margin: 0 0 20px; }
 .inline-chart figcaption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; font-family: var(--serif); font-size: 18px; }
