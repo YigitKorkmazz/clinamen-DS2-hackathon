@@ -44,15 +44,25 @@
     return out.join("");
   }
   const fmtTime = (iso) => (iso ? new Date(iso).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "");
+  function shortTitle(text) {
+    const full = String(text || "New conversation").trim().replace(/\s+/g, " ");
+    const words = full.split(" ").slice(0, 5).join(" ");
+    const title = words.length > 32 ? words.slice(0, 32).trimEnd() : words;
+    return title + (title.length < full.length ? "…" : "");
+  }
 
   // ---- sidebar ----------------------------------------------------------------
   function renderHistory() {
     const sorted = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
-    $("history").innerHTML = sorted.map((c) => `
+    $("history").innerHTML = sorted.map((c) => {
+      const prompt = c.turns[0]?.q || c.title;
+      const title = shortTitle(prompt);
+      return `
       <li>
-        <button class="history-item" type="button" data-id="${esc(c.id)}" aria-current="${c.id === activeId}">${esc(c.title)}</button>
-        <button class="history-delete" type="button" data-delete="${esc(c.id)}" aria-label="Delete “${esc(c.title)}”">${icon.trash}</button>
-      </li>`).join("");
+        <button class="history-item" type="button" data-id="${esc(c.id)}" title="${esc(prompt)}" aria-current="${c.id === activeId}">${esc(title)}</button>
+        <button class="history-delete" type="button" data-delete="${esc(c.id)}" title="Delete chat" aria-label="Delete “${esc(title)}”">${icon.trash}</button>
+      </li>`;
+    }).join("");
     $("historyEmpty").hidden = sorted.length > 0;
   }
 
@@ -251,7 +261,7 @@
     busy = true; $("send").disabled = true; openForm = null;
     let chat = active();
     if (!chat) {
-      chat = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()), sessionId: null, title: shown.length > 60 ? shown.slice(0, 57) + "…" : shown, updatedAt: Date.now(), turns: [] };
+      chat = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()), sessionId: null, title: shortTitle(shown), updatedAt: Date.now(), turns: [] };
       chats.push(chat); activeId = chat.id;
     }
     const source = from !== undefined ? chat.turns[from] : null;
