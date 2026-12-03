@@ -167,7 +167,8 @@ def validate_answer(ctx: RunContext[AgentDeps], output: str | Clarification) -> 
     else:
         question = ctx.prompt if isinstance(ctx.prompt, str) else ""
     evidence = tools.evidence
-    problems = check_answer(output, question, ctx.messages, evidence.tool_calls, ctx.deps.sensor_context)
+    problems = check_answer(output, question, ctx.messages, evidence.tool_calls, ctx.deps.sensor_context,
+                            wants_comparison=None if frame is None else frame.intent == "compare")
     if problems:
         evidence.answer_checks.extend(p for p in problems if p not in evidence.answer_checks)
         raise ModelRetry("Rewrite your answer. Problems found:\n- " + "\n- ".join(problems))

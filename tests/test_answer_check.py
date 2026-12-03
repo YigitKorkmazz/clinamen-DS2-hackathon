@@ -156,3 +156,11 @@ def test_rewrite_feedback_is_not_a_new_question():
     problems = check_answer("Sensor 1 is highest with 999.", q, msgs, calls)
     assert any("999" in p for p in problems)
     assert any("not complete" in p for p in problems)
+
+
+def test_settled_one_sensor_intent_overrides_comparison_keywords():
+    # The tool gate refuses compare_sensors for a one-sensor request; this check must not demand it.
+    q = "Where was the air worst in the most recent week?"
+    answer = "The PM10 average at the city centre was 27.4 µg/m³."
+    assert any("compared" in p for p in check_answer(answer, q, history(q, SUMMARY), CALL("pm10")))
+    assert check_answer(answer, q, history(q, SUMMARY), CALL("pm10"), wants_comparison=False) == []
