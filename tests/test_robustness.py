@@ -235,7 +235,8 @@ def test_missing_period_is_assumed_and_the_answer_says_so(monkeypatch, tmp_path,
         assert body["settled"]["period"].endswith("(assumed)")
         assert "ASSUMED" in prompts[0]
         session = next(iter(c.app.state.sessions.values()))
-        assert session.last_frame.period is None and session.last_frame.assumed == []  # a follow-up does not inherit it as a choice
+        # a follow-up stays on the period the user was just shown, but is not told again that it was assumed
+        assert session.last_frame.period is not None and session.last_frame.assumed == []
 
 
 def test_assuming_the_period_is_switchable_and_other_details_are_still_asked(monkeypatch, tmp_path, scripted_interpretation):

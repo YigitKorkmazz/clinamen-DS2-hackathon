@@ -667,9 +667,9 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
 
 
 def for_follow_up(frame: Frame) -> Frame:
-    """What the next question may inherit: the user's own choices, never what the backend assumed."""
+    """What the next question may inherit: the period the user was just shown (an assumed one included,
+    so a follow-up like "Was it the traffic?" stays on the same days) and their own choices. The 'assumed'
+    flag is dropped: the answer to the first question already said which period it used."""
     kept = frame.model_copy(deep=True)
-    if "period" in kept.assumed:
-        kept.period = None
     kept.assumed = []
     return kept

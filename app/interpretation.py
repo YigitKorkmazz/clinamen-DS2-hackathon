@@ -94,6 +94,8 @@ metric=period_average ONLY for an explicit average/mean; highest_hourly ONLY for
 maximum or peak. A daily maximum, median or other unsupported measure sets unsupported_metric=true and metric=null.
 period: latest_week for the latest/last seven days IN THE DATA. previous_period for 'the week before that'
 relative to the preceding request; the backend computes the period of the same length before it. weeks_ago needs weeks_back.
+With NO preceding request, 'the previous week' / 'the week before last' is weeks_ago with weeks_back=1 (counted back from
+the latest week in the data); 'this week', 'last week' and 'the latest week' are latest_week. Quote the phrase as evidence.
 Use date_range only for dates stated by the user; normalize dates to YYYY-MM-DD (default_year if year omitted).
 Keep the stated date order, including reversed dates. Do NOT calculate dates for relative weeks.
 'Recently' or 'sometime before' is not a precise period: leave period=null.
