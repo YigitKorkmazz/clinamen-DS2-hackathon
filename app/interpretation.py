@@ -231,11 +231,28 @@ MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "
 DAY_MONTH_YEAR = re.compile(r"(?<![\d.,])(\d{1,2})\.\s?(1[0-2]|0?[1-9])\.(?:\s?((?:19|20)\d{2})(?!\d))?")
 
 
+# A month in English, full or short. "May" only capitalised: "may" is also a verb.
+ENGLISH_MONTH = "|".join([f"(?i:{m}|{m[:3]})" for m in MONTH_NAMES if m != "may"] + ["May"])
+DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+DAYS = rf"{DAY}(?:(?:\s*[–—,&-]\s*|\s+(?:to|and|until|till|through)\s+)(?:the\s+)?{DAY})*"
+DAYS_THEN_MONTH = re.compile(rf"(?<![\w.,])({DAYS})(?!\w)\.?\s*(?:of\s+)?\b({ENGLISH_MONTH})\b")
+MONTH_THEN_DAYS = re.compile(rf"\b({ENGLISH_MONTH})\b\.?\s+(?:the\s+)?({DAYS})(?!\w)")
+
+
+def _spelled_dates(english: str) -> set[tuple[int, int]]:
+    """The (day, month) pairs a translation writes with a month name: "8 November", "November 8 to 14"."""
+    found = [(days, month) for days, month in DAYS_THEN_MONTH.findall(english)]
+    found += [(days, month) for month, days in MONTH_THEN_DAYS.findall(english)]
+    numbers = {m[:3]: i for i, m in enumerate(MONTH_NAMES, 1)}
+    return {(int(day), numbers[month[:3].lower()]) for days, month in found for day in re.findall(r"\d+", days)}
+
+
 def _comparable(text: str, english: str) -> str:
-    """Decimal commas become points, and a "8.11." whose month the translation spells out becomes the day."""
+    """Decimal commas become points, and a "8.11." that the translation writes as "8 November" becomes the day."""
+    dates = _spelled_dates(english)
+
     def spelled_out(m: re.Match) -> str:
-        month = MONTH_NAMES[int(m[2]) - 1]
-        if not re.search(rf"\b(?:{month}|{month[:3]})\b", english, re.IGNORECASE):
+        if (int(m[1]), int(m[2])) not in dates:
             return m[0]
         return f" {int(m[1])} {m[3] or ''} "
 

@@ -146,7 +146,7 @@ def test_the_fallback_answer_shows_facts_in_the_users_language(api, translated):
         if any(t.name == "translate_lines" for t in info.output_tools):
             lines = json.loads(messages[0].parts[-1].content.split("\n", 1)[1])
             return ModelResponse(parts=[ToolCallPart("translate_lines",
-                                 {"translated_lines": [f"SL {line}" if translated else "brez številk" for line in lines]})])
+                                 {"translated_lines": [f"SL ni {line}" if translated else "brez številk" for line in lines]})])
         reply = model(messages, info)
         if info.function_tools and isinstance(reply.parts[0], TextPart):
             return ModelResponse(parts=[TextPart("Povprečje je bilo 987654.")])  # never passes the checks
@@ -155,7 +155,7 @@ def test_the_fallback_answer_shows_facts_in_the_users_language(api, translated):
     c.app.state.model.function = stubborn
     body = choose(c, choose(c, post(c, QUESTIONS["sl"]), "latest_week").json(), "highest_hourly").json()
     assert body["meta"]["fallback"] and body["answer"].startswith(ui_text("sl", "fallback_intro"))
-    assert ("\n- SL " in body["answer"]) is translated
+    assert ("\n- SL ni " in body["answer"]) is translated
     assert body["evidence"]["key_facts"][0] in body["answer"]
 
 

@@ -404,8 +404,10 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
         # The model could not produce an answer that passes the checks: show the code-written facts.
         done = resolved_values(frame, evidence.tool_calls)
         session.last_frame = for_follow_up(done)
+        names = [str(sensor.get("name") or "") for sensor in evidence.sensors]
+        names += [series.name for chart in evidence.charts for series in chart.series]  # traffic counters too
         lines = await translate_lines(evidence.key_facts, language, app.state.extraction_model or app.state.model,
-                                      app.state.model_settings)
+                                      app.state.model_settings, names)
         return {
             "session_id": session_id,
             "type": "answer",

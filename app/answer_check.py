@@ -41,7 +41,29 @@ NOISE = re.compile(
 DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 # "14.11.2026" or "14. 11. 2026", the usual way to write a date in most supported languages.
 LOCAL_DATE = re.compile(r"(?<![\d.,])(3[01]|[12]\d|0?[1-9])\.\s?(1[0-2]|0?[1-9])\.\s?((?:19|20)\d{2})(?!\d)")
-LOCAL_DAY_MONTH = re.compile(r"(?<![\d.,])(3[01]|[12]\d|0?[1-9])\.\s?(1[0-2]|0?[1-9])\.(?!\d)")
+# "2026.11.14." (Hungarian): year, month, day.
+LOCAL_YMD = re.compile(r"(?<![\d.,])((?:19|20)\d{2})\. ?(1[0-2]|0?[1-9])\. ?(3[01]|[12]\d|0?[1-9])(?!\d)")
+# "8.11." without a year (month first in Hungarian). Romanian often drops the last dot: "08.11 - 14.11".
+DAY_MONTH = re.compile(r"(?<![\d.,])(\d{1,2})\.\s?(\d{1,2})\.(?!\d)")
+SHORT_DAY_MONTH = re.compile(r"(?<![\d.,])(\d{2})\.(\d{2})(?![.,]?\d)")
+# Such a token is a date only where it reads as one: after one of these words, at the start of a sentence,
+# line, bracket or table cell, or next to another date or a clock time. Otherwise "the average was 8.11."
+# would hide an invented value. English does not write dates this way, so there it is always a number.
+DATE_LEADS = {
+    "sl": r"od|do|dne|dan|dnevu|dnevih|dnevi|datum\w*|med",
+    "hu": r"datum\w*|ezen",
+    "de": r"am|vom|bis|den|ab|seit|zum|tag|tage|tagen|datum|zwischen",
+    "it": r"il|dal|al|giorno|giorni|data|date|tra",
+    "fr": r"le|du|au|entre|date|dates|jour|jours",
+    "tr": r"tarih\w*",
+    "el": r"στις|απο|εως|μεχρι|την|τη|τις|ημερα|ημερες",
+    "ro": r"pe|din|data|data de|datele|ziua|zilele|intre|de la|pana la|perioada",
+}
+WEEKDAYS = (r"ponedeljek|torek|sred[ao]|cetrtek|petek|sobot[ao]|nedelj[ao]|montag|dienstag|mittwoch|donnerstag|freitag"
+            r"|samstag|sonntag|δευτερα|τριτη|τεταρτη|πεμπτη|παρασκευη|σαββατο|κυριακη|luni|marti|miercuri|joi|vineri"
+            r"|sambata|duminica")
+AND = r"in|und|e|ed|et|es|ve|και|si|la|do|bis|al|au|to"
+OTHER_DATE = r"(?:\d{1,2}\.\s?\d{1,2}\.|\d{2}\.\d{2})"
 TIME = re.compile(r"\b\d{1,2}:\d{2}\b")
 NUMBER = re.compile(r"(?<![\w])\d+(?:[.,]\d+)*")
 LIST_MARKER = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
@@ -49,7 +71,8 @@ LIST_MARKER = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
 SPACED_THOUSANDS = re.compile("(?<![\\d.,])\\d{1,3}(?:[ \u00a0\u202f\u2009]\\d{3})+(?!\\d)")
 
 # A sensor comparison = a comparing/superlative word + a sensor or place scope.
-COMPARE_WORDS = ("compar", "highest", "lowest", "worst", "best", "rank", "dirtiest", "cleanest", "polluted")
+COMPARE_WORDS = ("compar", "highest", "lowest", "worst", "best", "rank", "dirtiest", "cleanest", "most polluted",
+                 "least polluted")
 SCOPE_WORDS = ("sensor", "where")
 # Word lists per language, accent-folded. A leading or trailing space marks a word boundary
 # (punctuation is turned into spaces before matching, see _spaced).
@@ -75,16 +98,30 @@ CLAIMS_INCOMPLETE = {
 INCOMPLETE_WORDS = {
     "en": ("incomplete", "not complete", "missing", "gap", "partial", "too few", "fewer"),
     "sl": ("nepopoln", " ni popoln", "manjka", "vrzel", " delno", " le del", " samo del", "premalo"),
-    "hu": ("hianyos", " nem teljes", "hiany", "reszben", "egy resze", "keves"),
-    "de": ("unvollstandig", " nicht vollstandig", "fehl", " nur ein teil", "teilweise", "lucke", "zu wenig"),
+    "hu": ("hianyos", " nem teljes", "hiany", "reszben", "egy resze", " keves ", " kevesebb adat", " kevesebb meres",
+           " kevesebb mint 75"),
+    "de": ("unvollstandig", " nicht vollstandig", " fehlt", " fehlen", " fehlend", " fehlwert", " nur ein teil",
+           "teilweise", "lucke", "zu wenig"),
     "it": ("incomplet", "mancan", " manca", "parzial", "solo una parte", "lacun", "troppo poch"),
     "fr": ("incomplet", "manqu", "partiel", "une partie", "lacune", "trop peu"),
     "tr": ("eksik", "kısm", " bir bolum", "tamamlanmamıs", "yetersiz", "bosluk"),
-    "el": ("ελλιπ", " δεν ειναι πληρ", "λειπ", "μερος", "μερικ", " κενα"),
-    "ro": ("incomplet", " nu este complet", "lips", "doar o parte", "partial", "prea putin"),
+    "el": ("ελλιπ", " δεν ειναι πληρ", " λειπ", "ελλειπ", "ελλειψ", " μερος", " μερικ", " κενα"),
+    "ro": ("incomplet", " nu este complet", " lips", "doar o parte", "partial", "prea putin"),
 }
 # "daily" or "24-hour" in any supported language.
 DAILY_WORDS = ("daily", "24", "dnevn", " napi", "taglich", "tages", "giornalier", "journali", "gunluk", "ημερησ", "zilnic")
+# Month names in the supported languages (accent-free stems). "May"/"Mai" only capitalised: "may" and the
+# Romanian "mai" are ordinary words.
+MONTH = (r"(?:(?-i:May|Mai)(?!\w)|(?:januar|january|februar|febbraio|march|marz|marec|marca|marciu|april|aprile|aprilie"
+         r"|aprilis|maj(?:a|u|us)?(?!\w)|maggio|majus|june|juni|junij|junius|juin|july|juli|julij|julius|juillet|augu|avgust"
+         r"|agosto|septem|setem|settemb|szeptem|octo|okto|ottob|novem|noiem|decem|dezem|dicem|gennaio|giugno|luglio|janvier"
+         r"|fevrier|mars(?!\w)|avril|aout|ianuarie|februarie|martie|iunie|iulie|ocak|subat|mart(?!\w)|nisan|mayıs|haziran"
+         r"|temmuz|agustos|eylul|ekim|kasım|aralık|ιανουαρ|φεβρουαρ|μαρτι|απριλ|μαιο|ιουν|ιουλ|αυγουστ|σεπτεμβρ|οκτωβρ"
+         r"|νοεμβρ|δεκεμβρ)\w*)")
+DAY_OF_MONTH = re.compile(
+    rf"(?<![\d.,])\d{{1,2}}(?:\.|(?:st|nd|rd|th)\b|-\w+)?\s*(?:of\s+)?{MONTH}"
+    rf"|\b{MONTH}\s+\d{{1,2}}(?![\d.,]*\d)(?:\.|(?:st|nd|rd|th)\b|-\w+)?", re.IGNORECASE)
+LIMIT_25 = re.compile(r"(?<![\d.,])25\s*(?:µg|μg|ug/)")
 
 
 def _plain(text: str) -> str:
@@ -136,7 +173,32 @@ def _strings_and_numbers(value: Any, strings: list[str], numbers: list[float]) -
 
 def _iso_dates(text: str) -> str:
     """Local full dates rewritten as YYYY-MM-DD, so they are checked as dates, not as numbers."""
+    text = LOCAL_YMD.sub(lambda m: f"{m[1]}-{int(m[2]):02d}-{int(m[3]):02d}", text)
     return LOCAL_DATE.sub(lambda m: f"{m[3]}-{int(m[2]):02d}-{int(m[1]):02d}", text)
+
+
+def _reads_as_date(m: re.Match, language: str) -> bool:
+    before, after = fold(m.string[:m.start()]), fold(m.string[m.end():])
+    lead = (rf"(?:\b(?:{DATE_LEADS[language]}|{WEEKDAYS})[:,]?|^|[.!?]|\n[ \t]*[-•|]?|[(|]"
+            rf"|{OTHER_DATE}\s*(?:[,–—-]|\b(?:{AND})\b))\s*[*_]*\s*$")
+    follow = (rf"[*_]*\s*(?:(?:[,–—-]|\b(?:{AND})\b)\s*{OTHER_DATE}"
+              rf"|(?:(?:ob|um|ora|saat|στις|a)\s+)?\d{{1,2}}:\d{{2}}|tarih|napon)")
+    return bool(re.search(lead, before) or re.match(follow, after))
+
+
+def _drop_day_months(text: str, dates: set[str], language: str | None) -> str:
+    """Removes "8.11." where it reads as a date and the data holds that day; otherwise it stays a number."""
+    if language not in DATE_LEADS:
+        return text
+    known = {(int(d[5:7]), int(d[8:10])) for d in dates}
+
+    def drop(m: re.Match) -> str:
+        first, second = int(m[1]), int(m[2])
+        month_day = (first, second) if language == "hu" else (second, first)
+        return " " if month_day in known and _reads_as_date(m, language) else m[0]
+
+    text = DAY_MONTH.sub(drop, text)
+    return SHORT_DAY_MONTH.sub(drop, text) if language == "ro" else text
 
 
 def _numbers_in_text(text: str, numbers: list[float], dates: set[str]) -> None:
@@ -296,25 +358,61 @@ TRAFFIC_WORDS = {
 CAUSE_WORDS = {
     "en": ("caus", "explain", "due to", "because", "responsib", "blame", "result of", "behind", "reason"),
     "sl": ("vzrok", "zaradi", "razlog", "kriv", "povzro", "posledic", "odgovorn", "pojasni", "razloz"),
-    "hu": ("okoz", " oka ", " okai", "miatt", "magyaraz", "felelos", "kovetkezt", " hibas"),
-    "de": ("ursach", "wegen", "aufgrund", "erklar", "schuld", "zuruckzufuhren", "verantwort", " grund fur", "bedingt durch", " liegt am"),
+    "hu": (" okoz", " oka ", " okai", " fo ok ", "miatt", "magyaraz", "felelos", "kovetkezt", " hibas"),
+    "de": ("ursach", "wegen", "aufgrund", "erklar", "schuld", "zuruckzufuhren", "verantwort", " grund ", " grund fur",
+           "hauptgrund", " die grunde ", "bedingt durch", " liegt am"),
     "it": ("caus", "dovut", "colpa", "responsabil", "spieg", "motivo", "per via", "provoc"),
     "fr": ("caus", " du a", " du au", " due a", " dus a", " dues a", "en raison", "expliqu", "responsab", "provoqu", "imputable"),
     "tr": ("neden", "sebep", "sebeb", "yuzunden", "kaynaklan", "acıkl", "sorumlu", "dolayı", "etkisiyle"),
     "el": ("λογω", "αιτι", "ευθυν", "εξηγ", "προκαλ", "προκληθ", "προκλησ", "οφειλ", "φται"),
-    "ro": ("cauz", "explic", "vinovat", "provoc", "datorit", "responsabil", " de vina", "motiv"),
+    "ro": ("cauz", "explic", "vinovat", "provoc", "datorit", "datorat", "datore", "responsabil", " de vina", "motiv"),
 }
 NEGATIONS = {
-    "en": (" not ", "n't", " no ", "never", "neither", "rather than", "cannot"),
-    "sl": (" ne ", " ni ", " niti ", " nista ", " niso ", " nic ", "nikakor", " brez "),
-    "hu": (" nem ", " sem ", " nincs", " ne "),
-    "de": (" nicht ", " kein", " weder ", " nie ", " ohne "),
-    "it": (" non ", " ne ", " nessun", " senza "),
-    "fr": (" pas ", " ne ", " n'", " aucun", " sans ", " ni ", " non "),
-    "tr": ("degil", "mıyor", "miyor", "muyor", "madı", "medi", "mamıs", "memis", " yok", "maz ", "mez "),
-    "el": ("δεν", " δε ", "οχι", "ουτε", " μη ", " μην ", " χωρις "),
-    "ro": (" nu ", " n a ", " n au ", "nici", "fara"),
+    "en": (" not ", "n't", " no ", "never", "neither", "rather than", "cannot", " hardly ", " nothing ", " none "),
+    "sl": (" ne ", " ni ", " niti ", " nista ", " niso ", " nic ", "nikakor", " brez ", " noben", " komaj "),
+    "hu": (" nem ", " sem ", " nincs", " ne ", " semmi", " alig "),
+    "de": (" nicht ", " nichts ", " kein", " weder ", " nie ", " niemals ", " ohne ", " kaum "),
+    "it": (" non ", " nessun", " senza "),  # "ne" is a pronoun; "né" is handled in unsupported_cause_claims
+    "fr": (" pas ", " ne ", " n'", " aucun", " sans ", " ni ", " non ", " jamais ", " guere "),
+    "tr": ("degil", "mıyor", "miyor", "muyor", "madı", "medi", "mamıs", "memis", " yok", "maz ", "mez ", " hic",
+           "mamakta", "memekte"),
+    "el": ("δεν", " δε ", "οχι", "ουτε", " μη ", " μην ", " χωρις ", " καμια ", " καμιας ", " κανενα", " κανεις "),
+    "ro": (" nu ", " n a ", " n au ", " nici", " fara "),
 }
+# Words that only look like traffic or a cause: air circulating, a curve, "for this reason".
+NOT_ABOUT_CAUSE = re.compile(
+    r"circulation (?:de l'air|d'air|atmospherique|des masses d'air)"
+    r"|κυκλοφορι\w* (?:του |των )?(?:αερα(?!\w)|αερος(?!\w)|αεριων μαζων)"
+    r"|krivulj\w*|aus diesem grund")
+# A dot after a number does not end the sentence when what follows carries on with a date:
+# "14. November", "14. 11. vrednosti", "2026. november 14-én".
+GERMAN_MONTH = (r"(?:Januar|Jänner|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember"
+                r"|(?:Jan|Feb|Mär|Apr|Aug|Sep|Sept|Okt|Nov|Dez)\.)(?!\w)")
+
+
+def _sentences(text: str) -> list[str]:
+    out: list[str] = []
+    for line in text.split("\n"):
+        parts: list[str] = []
+        for part in re.split(r"(?<=[.!?])\s+", line):
+            if parts and _inside_a_date(parts[-1], part):
+                parts[-1] += " " + part
+            else:
+                parts.append(part)
+        out += parts
+    return out
+
+
+def _inside_a_date(before: str, after: str) -> bool:
+    if not re.search(rf"\d\.(?:\s?(?:Jan|Feb|Mär|Apr|Aug|Sep|Sept|Okt|Nov|Dez)\.)?[*_)]*$", before):
+        return False
+    start = after.lstrip("*_\"'„“«(")
+    return bool(start) and (start[0].islower() or bool(re.match(rf"\d{{1,2}}(?:\.|-\w)|{GERMAN_MONTH}", start)))
+
+
+def has_negation(text: str, language: str) -> bool:
+    f = _spaced(text)
+    return any(n in f for n in NEGATIONS.get(language, ()))
 
 
 def _traffic_verdicts(results: list[Any]) -> set[str]:
@@ -328,8 +426,10 @@ def unsupported_cause_claims(answer: str, verdicts: set[str], language: str | No
         return []
     traffic, cause, negation = (_words(t, language) for t in (TRAFFIC_WORDS, CAUSE_WORDS, NEGATIONS))
     out = []
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", answer):
-        f = _spaced(sentence)
+    for sentence in _sentences(answer):
+        if language in ("it", None):  # Italian "né" (nor), as opposed to the pronoun "ne"
+            sentence = re.sub(r"\b[Nn]é\b", "neither", unicodedata.normalize("NFC", sentence))
+        f = NOT_ABOUT_CAUSE.sub(" ", _spaced(sentence))
         if any(w in f for w in traffic) and any(w in f for w in cause) and not any(n in f for n in negation):
             out.append(sentence.strip())
     return out
@@ -397,10 +497,8 @@ def check_answer(
         if m.group(0) not in g.dates:
             problems.append(Problem("date", f"The date {m.group(0)} does not appear in the tool results or the question.",
                                     m.group(0)))
+    text = _drop_day_months(text, g.dates, language)
     text = join_thousands(NOISE.sub(" ", TIME.sub(" ", DATE.sub(" ", text))))
-    known_days = {(int(d[8:10]), int(d[5:7])) for d in g.dates}
-    # "8.11." without a year: a date if the data holds that day, otherwise still a number to check.
-    text = LOCAL_DAY_MONTH.sub(lambda m: " " if (int(m[1]), int(m[2])) in known_days else m[0], text)
     ungrounded = []
     for m in NUMBER.finditer(text):
         if not any(g.grounded(v) for v in _readings(m.group(0))):
@@ -488,10 +586,12 @@ def check_answer(
                 + ("by the single highest hourly value" if r.get("ranked_by") == "highest_hourly" else "by period average")
                 + " is: " + listed + ". Keep this order.", listed))
 
-    # 3c. ...and a complete comparison must not be called incomplete
+    # 3c. ...and a complete comparison must not be called incomplete. Not after a partial read: then
+    #     "incomplete" is true of the data, and 3a asks for it.
     rankings = [r for r in g.current_results if isinstance(r, dict) and "comparison_is_complete" in r]
+    partial = any(isinstance(r, dict) and r.get("data_read_incomplete") for r in g.current_results)
     claims = _words(CLAIMS_INCOMPLETE, language or "en")
-    if rankings and all(r["comparison_is_complete"] for r in rankings) and any(w in spaced for w in claims):
+    if rankings and not partial and all(r["comparison_is_complete"] for r in rankings) and any(w in spaced for w in claims):
         problems.append(Problem("complete", "This comparison IS complete: every sensor has enough readings. Do not say it is incomplete."))
 
     summaries = _summaries(g.current_results)
@@ -533,7 +633,9 @@ def check_answer(
 
     # 4. the PM2.5 daily limit of 25 is a 2030 limit
     daily = any(w in spaced for w in DAILY_WORDS)
-    if "pm25" in used_pollutants(tool_calls) and daily and re.search(r"(?<![\d.,])25(?![\d.,]*\d)", text) and "2030" not in answer:
+    # "25 November" is a day, not the limit; "25 µg" is always the limit
+    limit = LIMIT_25.search(answer) or re.search(r"(?<![\d.,])25(?![\d.,]*\d)", DAY_OF_MONTH.sub(" ", _plain(text)))
+    if "pm25" in used_pollutants(tool_calls) and daily and limit and "2030" not in answer:
         problems.append(Problem("pm25_2030",
             "For PM2.5 the 25 µg/m³ daily limit only applies from 2030; no daily PM2.5 limit is in force now."
             " Say that explicitly."))
