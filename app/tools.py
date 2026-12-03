@@ -13,7 +13,7 @@ on a guess.
 """
 
 import re
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from app import analysis
@@ -23,6 +23,7 @@ from app.datasets import DatasetNotConfigured
 from app.clarify import SLOT_NAMES, DataScope, Frame
 from app.provenance import ChartSeries, ChartSpec, Evidence
 from app.repository import AirQualityRepository, Sensor, fold, normalize_pollutant
+from app.timeutil import cet_date, day_end, day_start
 
 HOURLY_CHART_MAX_DAYS = 2
 MAX_COMPARED_SENSORS = 8
@@ -257,6 +258,9 @@ class AirQualityTools:
         summary = analysis.summarize(series, key, start, end, self.limits)
         self.evidence.add_period(summary["period"]["start"], summary["period"]["end"])
         facts = analysis.summary_facts(sensor.name, summary)
+        incomplete = self._read_incomplete(source)
+        if incomplete:
+            facts.insert(0, incomplete)
         if summary["status"] == "no_data":
             facts.append(self._coverage_fact())
             self.evidence.warn(f"{sensor.name} has no {summary['pollutant']} readings in this period.")
@@ -264,7 +268,13 @@ class AirQualityTools:
             self._note_completeness(sensor, summary)
             self._chart(key, start, end, [(sensor, series)])
         self._facts(facts)
-        return {"sensor": sensor.public(), "summary": summary, "facts": facts, "pollutant_info": self._info(key)}
+        return {
+            "sensor": sensor.public(),
+            "summary": summary,
+            "facts": facts,
+            "pollutant_info": self._info(key),
+            **({"data_read_incomplete": True} if incomplete else {}),
+        }
 
     def _compare(self, pollutant, sensor_ids, start_date, end_date, weeks_back, rank_by="period_average") -> dict[str, Any]:
         key = self._pollutant(pollutant)
@@ -298,6 +308,9 @@ class AirQualityTools:
         for row in rows:
             row["sensor_name"] = names[row["sensor_id"]]
         facts = self._ranking_facts(key, period, ranking, names, summaries)
+        incomplete = self._read_incomplete(source)
+        if incomplete:
+            facts.insert(0, incomplete)
         if not rows:
             facts.append(self._coverage_fact())
         if not ranking["comparison_is_complete"]:
@@ -316,6 +329,7 @@ class AirQualityTools:
             **ranking,
             "facts": facts,
             "pollutant_info": self._info(key),
+            **({"data_read_incomplete": True} if incomplete else {}),
             **({"skipped_sensors_not_measuring_this": skipped} if skipped else {}),
         }
 
@@ -376,6 +390,19 @@ class AirQualityTools:
             self.evidence.warn(f"Data could not be retrieved: {exc}")
             return {"error": f"Data could not be retrieved: {exc}"}
 
+    @staticmethod
+    def _read_incomplete(source) -> str | None:
+        """Said first in the facts when the Connector read stopped early: every figure below it
+        (averages, days over the limit, completeness) may then be off and must be presented that way."""
+        if not source.truncated:
+            return None
+        total = source.total_available or "more"
+        return (
+            f"WARNING: only {source.records} of {total} records of the measurement data could be read, "
+            "so the figures below may be incomplete or wrong. Tell the user this before anything else and "
+            "do not present counts of days over a limit as certain."
+        )
+
     def _facts(self, facts: list[str]) -> None:
         for f in facts:
             if f not in self.evidence.key_facts:
@@ -427,7 +454,7 @@ class AirQualityTools:
 
         def parse(value: str, label: str) -> datetime:
             try:
-                return datetime.strptime(str(value).strip()[:10], "%Y-%m-%d").replace(tzinfo=UTC)
+                return day_start(datetime.strptime(str(value).strip()[:10], "%Y-%m-%d").date())
             except ValueError:
                 raise ToolError(f"{label} must be a date like 2026-11-20, got '{value}'.") from None
 
@@ -499,4 +526,5 @@ class AirQualityTools:
 
 
 def _end_of_day(t: datetime) -> datetime:
-    return datetime.combine(t.date(), time(23, 59, 59), UTC)
+    """The last second of the CET day that `t` falls on."""
+    return day_end(cet_date(t))

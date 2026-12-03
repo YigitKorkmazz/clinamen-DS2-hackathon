@@ -156,3 +156,17 @@ def test_rewrite_feedback_is_not_a_new_question():
     problems = check_answer("Sensor 1 is highest with 999.", q, msgs, calls)
     assert any("999" in p for p in problems)
     assert any("not complete" in p for p in problems)
+
+
+def test_a_partial_read_must_be_admitted():
+    from app.answer_check import check_answer
+    from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
+    result = {"data_read_incomplete": True, "facts": ["WARNING: only 5000 of 245767 records of the measurement data could be read, so the figures below may be incomplete or wrong."],
+              "summary": {"period_average": 27.4}}
+    messages = [ModelRequest(parts=[UserPromptPart("PM10 at sensor 5401?")]),
+                ModelResponse(parts=[ToolCallPart("summarize_air_quality", {"sensor_id": "5401", "pollutant": "pm10"})]),
+                ModelRequest(parts=[ToolReturnPart("summarize_air_quality", result, tool_call_id="x")])]
+    problems = check_answer("The PM10 average was 27.4 µg/m³.", "PM10 at sensor 5401?", messages, [{"tool": "summarize_air_quality", "args": {"pollutant": "pm10"}}])
+    assert any("Only part of the measurement data" in p for p in problems)
+    ok = check_answer("Only part of the data was read, so the PM10 average of 27.4 µg/m³ is incomplete.", "PM10 at sensor 5401?", messages, [{"tool": "summarize_air_quality", "args": {"pollutant": "pm10"}}])
+    assert not any("Only part of the measurement data" in p for p in ok)

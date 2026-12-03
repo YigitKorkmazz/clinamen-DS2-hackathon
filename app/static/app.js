@@ -43,7 +43,7 @@
     flush();
     return out.join("");
   }
-  const fmtTime = (iso) => (iso ? new Date(iso).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "");
+  const fmtTime = (iso) => (iso ? new Date(new Date(iso).getTime() + 3600000).toISOString().replace("T", " ").slice(0, 16) + " CET" : "");
   function shortTitle(text) {
     const full = String(text || "New conversation").trim().replace(/\s+/g, " ");
     const words = full.split(" ").slice(0, 5).join(" ");

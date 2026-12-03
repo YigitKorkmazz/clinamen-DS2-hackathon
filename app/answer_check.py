@@ -308,6 +308,18 @@ def check_answer(
                 + " has too few readings. Say that the comparison is incomplete and name that sensor."
             )
 
+    # 3a. a read that stopped early must be admitted (any wording of "incomplete", or the record counts)
+    if any(isinstance(r, dict) and r.get("data_read_incomplete") for r in g.current_results):
+        counts = {v for r in g.current_results if isinstance(r, dict) and r.get("data_read_incomplete")
+                  for f in (r.get("facts") or []) if f.startswith("WARNING:")
+                  for m in NUMBER.finditer(f) for v in _readings(m.group(0))}
+        answer_numbers = {v for m in NUMBER.finditer(text) for v in _readings(m.group(0))}
+        if not (any(w in folded for w in INCOMPLETE_WORDS) or counts & answer_numbers):
+            problems.append(
+                "Only part of the measurement data could be read (see the WARNING fact). Say so before anything "
+                "else and do not present counts of days over a limit as certain."
+            )
+
     # 3b. a listed ranking must keep the computed order
     for r in g.current_results:
         if not isinstance(r, dict) or not _ranking_rows(r):

@@ -158,12 +158,23 @@ If the file already exists, edit it directly. Restart the app after changing set
 | `LLM_MODEL` | `llama3.1:8b` | A model available through the selected provider. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Local model API URL. |
 | `LLM_MAX_TOKENS` | `4000` | Model response token limit. |
+| `LLM_EXTRACTION_MODEL` | Empty | Optional smaller/faster model of the same provider for the "understanding your request" step. Empty = `LLM_MODEL`. |
+| `ASSUME_LATEST_WEEK` | `true` | A question without a period is answered for the most recent 7 days with data, and the answer says so. `false` = always ask. Other missing details are always asked. |
+| `FETCH_WORKERS` | `3` | Parallel page / day requests to the Connector. `1` = strictly sequential. |
+| `SCOPE_TTL_SECONDS` | `300` | How long the dataset's first/latest timestamp is remembered between questions. |
+| `RATE_LIMIT_PER_MINUTE` | `30` | Questions per client per minute (`429` above it). `0` = unlimited. |
 | `ENABLE_MULTILINGUAL` | `false` | Experimental multilingual normalization and clarification; keep disabled for the supported English demo. |
 | `PAGE_SIZE` | `200` | Requested dataset page size. |
 | `MAX_PAGES` | `25` | Maximum pages per fetch. |
 | `CACHE_TTL_SECONDS` | `900` | Connector response cache lifetime. |
 | `MEASUREMENTS_TIME_FILTER` | `true` | Sends `fromTime` / `toTime` in measurement requests. |
 | `AUTH_SCHEME` | Empty | Sends the token directly; set to `Bearer` if the endpoint requires it. |
+
+**Time:** days are counted on the UTC+1 ("CET") clock, the EU air-quality reporting convention, with no summer-time shift. The Connector's timestamps stay UTC instants; a reading at 23:30 UTC belongs to the next CET day. Dates in questions mean CET days, and the answer labels times "CET".
+
+**Health:** `GET /api/health` is instant and offline (safe as a container probe) and reports `model_ready` and `model_error`. `GET /api/health?probe=true` also asks the Connector (one record per dataset) and the model server, and says what is wrong. The app starts even if the model cannot be set up (for example an empty `ANTHROPIC_API_KEY`); chat then answers with a clear 503 explaining what to fix.
+
+**Reading large windows:** pages are read in parallel (`FETCH_WORKERS`). If the page budget runs out inside the requested window, the window is read again one CET day at a time (each day with its own budget), provided the endpoint honours `fromTime`/`toTime`. If data is still incomplete, the facts start with a WARNING and the answer must say so.
 
 To use Anthropic, set `LLM_PROVIDER=anthropic`, `LLM_MODEL` to a model you can access, and `ANTHROPIC_API_KEY`. Changing the provider does not automatically change the model name. Local Ollama does not require an Anthropic key.
 
@@ -311,7 +322,7 @@ deploy/chart/           DS2 chart for the Marketplace
 
 | Situation | What to check |
 | --- | --- |
-| Model connection error | Is Ollama running? Does `ollama list` show the selected model? Is `OLLAMA_BASE_URL` correct? |
+| Model connection error | The error says which of these it is: Ollama not running or `OLLAMA_BASE_URL` wrong, model not installed (`ollama pull`), or a rejected / missing API key. `GET /api/health?probe=true` shows the same. |
 | `Address already in use` | Choose another port: `uv run uvicorn app.main:app --port 8081`. |
 | Sources show `Sample data` | The app is using `DATA_MODE=sample`. Configure Connector mode and restart the server. |
 | `Computed facts shown` | The model's answer failed validation; the app is displaying computed facts. Inspect the checks under **Data & agent details**. |

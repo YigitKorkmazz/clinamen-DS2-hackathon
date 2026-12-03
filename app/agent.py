@@ -32,6 +32,10 @@ How to work:
 - Periods: weeks_before_latest counts 7-day weeks back from the newest data (0 = the most recent
   7 days with data, 1 = the 7 days before that). Never work out dates yourself.
 - The data can be older than today: say "the most recent data", not "today".
+- Times and days are CET (UTC+1), the clock of Murska Sobota; a day runs from midnight to midnight CET.
+- If the settled details mark the period as ASSUMED, say so in one short sentence (for example
+  "You did not give a period, so I used the most recent 7 days with data").
+- If a fact starts with WARNING (the data could only be read in part), tell the user that first.
 - If a tool returns an error, fix the arguments and try again, or explain the problem.
 
 Missing details (never guess them):
@@ -231,17 +235,19 @@ def compare_sensors(
                       pollutant, sensor_ids, start_date, end_date, weeks_before_latest, rank_by)
 
 
-def build_model(settings: Settings) -> tuple[Model, ModelSettings]:
+def build_model(settings: Settings, model_name: str | None = None) -> tuple[Model, ModelSettings]:
+    """model_name overrides LLM_MODEL (used for the optional smaller extraction model)."""
+    name = model_name or settings.llm_model
     if settings.llm_provider == "anthropic":
         from pydantic_ai.models.anthropic import AnthropicModel
 
         # Reads ANTHROPIC_API_KEY. No temperature: current Claude models reject sampling params.
-        return AnthropicModel(settings.llm_model), ModelSettings(max_tokens=settings.llm_max_tokens)
+        return AnthropicModel(name), ModelSettings(max_tokens=settings.llm_max_tokens)
     if settings.llm_provider == "ollama":
         from pydantic_ai.models.ollama import OllamaModel
         from pydantic_ai.providers.ollama import OllamaProvider
 
-        model = OllamaModel(settings.llm_model, provider=OllamaProvider(base_url=settings.ollama_base_url))
+        model = OllamaModel(name, provider=OllamaProvider(base_url=settings.ollama_base_url))
         return model, ModelSettings(max_tokens=settings.llm_max_tokens, temperature=0.1)
     from pydantic_ai.models.test import TestModel
 

@@ -5,15 +5,20 @@ lists below cover the guide's example and common variants; after profiling the
 real endpoints, adjust the candidates (or the record shapes) here and nowhere else.
 """
 
+import threading
+import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.config import Settings
-from app.connector import ConnectorClient
+from app.connector import ConnectorClient, FetchResult
 from app.provenance import SourceRecord
+from app.timeutil import cet_date, day_end, day_start
 
+MAX_DAY_CHUNKS = 31  # longest window read day by day
 POLLUTANTS = ("pm10", "pm25", "no2", "o3", "pm1")
 
 SENSOR_ID_KEYS = ("entity_id", "sensor_id", "id", "entityId", "sensorId")
@@ -127,6 +132,9 @@ class AirQualityRepository:
         self.client = client
         self.settings = settings
         self._sensors: tuple[list[Sensor], SourceRecord] | None = None
+        # first/latest timestamp of the measurements: asked by every request, changes slowly
+        self._range: tuple[float, tuple[datetime | None, datetime | None, SourceRecord | None]] | None = None
+        self._lock = threading.Lock()
 
     def sensors(self) -> tuple[list[Sensor], SourceRecord]:
         """Sensor metadata is small and rarely changes: load once per process."""
@@ -143,6 +151,9 @@ class AirQualityRepository:
         if self.settings.measurements_time_filter:
             params = {"fromTime": iso(start), "toTime": iso(end)}
         result = self.client.fetch("air_measurements", params)
+        if result.source.truncated and self.settings.measurements_time_filter and end - start > timedelta(days=1):
+            # The page budget ran out inside the window: read it one day at a time, each day with its own budget.
+            result = self._fetch_by_day(start, end) or result
         rows = []
         for raw in result.items:
             m = normalize_measurement(raw)
@@ -152,7 +163,52 @@ class AirQualityRepository:
                 rows.append(m)
         return rows, result.source
 
+    def _fetch_by_day(self, start: datetime, end: datetime):
+        """Merge one fetch per CET day. Returns None when the endpoint does not honour fromTime/toTime
+        (then day-by-day reads would only repeat the same rows) or the window is too long to chunk."""
+        chunks: list[tuple[datetime, datetime]] = []
+        cursor = start
+        while cursor <= end:
+            last = day_end(cet_date(cursor))
+            chunks.append((cursor, min(last, end)))
+            cursor = last + timedelta(seconds=1)
+        if len(chunks) > MAX_DAY_CHUNKS:
+            return None
+
+        def one(chunk):
+            return self.client.fetch("air_measurements", {"fromTime": iso(chunk[0]), "toTime": iso(chunk[1])})
+
+        first = one(chunks[0])
+        probe = [m for m in (normalize_measurement(r) for r in first.items) if m]
+        if any(not chunks[0][0] <= m.time <= chunks[0][1] for m in probe):
+            return None  # rows outside the requested day: the endpoint ignores the time filter
+        if self.settings.fetch_workers > 1:
+            with ThreadPoolExecutor(max_workers=self.settings.fetch_workers) as pool:
+                results = [first, *pool.map(one, chunks[1:])]
+        else:
+            results = [first, *(one(c) for c in chunks[1:])]
+        totals = [r.source.total_available for r in results]
+        source = results[0].source.model_copy(update={
+            "params": {"fromTime": iso(start), "toTime": iso(end), "read_by_day": len(chunks)},
+            "records": sum(r.source.records for r in results),
+            "total_available": sum(totals) if all(t is not None for t in totals) else None,
+            "pages": sum(r.source.pages for r in results),
+            "truncated": any(r.source.truncated for r in results),
+        })
+        return FetchResult(items=[row for r in results for row in r.items], source=source)
+
     def time_range(self) -> tuple[datetime | None, datetime | None, SourceRecord | None]:
+        """Cached for SCOPE_TTL_SECONDS: every request needs it, and it costs up to two HTTP calls."""
+        with self._lock:
+            cached = self._range
+        if cached and time.monotonic() - cached[0] < self.settings.scope_ttl_seconds:
+            return cached[1]
+        value = self._load_time_range()
+        with self._lock:
+            self._range = (time.monotonic(), value)
+        return value
+
+    def _load_time_range(self) -> tuple[datetime | None, datetime | None, SourceRecord | None]:
         """First and newest measurement timestamps. The data may be historical, so
         'latest' means latest in the dataset, not now. Reads the first and last
         record (cheap: pageSize=1), assuming the endpoint is ordered by time."""
@@ -180,9 +236,8 @@ class AirQualityRepository:
         latest, source = self.latest_time()
         latest = latest or datetime.now(UTC)
         end = latest.replace(minute=59, second=59, microsecond=0)
-        first_day = (latest - timedelta(days=self.settings.default_window_days - 1)).date()
-        start = datetime(first_day.year, first_day.month, first_day.day, tzinfo=UTC)
-        return start, end, source
+        first_day = cet_date(latest) - timedelta(days=self.settings.default_window_days - 1)
+        return day_start(first_day), end, source
 
 
 def iso(t: datetime) -> str:

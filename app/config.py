@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     llm_model: str = "llama3.1:8b"
     ollama_base_url: str = "http://localhost:11434/v1"
     llm_max_tokens: int = 4000
+    # Optional smaller/faster model (same provider) for the request-understanding step; empty = LLM_MODEL.
+    llm_extraction_model: str = ""
+    # A question without a period is answered for the most recent 7 days with data, and the answer says
+    # so, instead of stopping to ask. Everything else that is missing is still asked.
+    assume_latest_week: bool = True
     enable_multilingual: bool = False  # experimental; the supported hackathon demo is English
 
     # Data access. The hackathon guide sends the token as-is ("Authorization: <token>");
@@ -44,6 +49,10 @@ class Settings(BaseSettings):
     cache_ttl_seconds: int = 900
     measurements_time_filter: bool = True  # endpoint accepts fromTime/toTime
     default_window_days: int = 7
+    fetch_workers: int = 3  # parallel page / day requests to the Connector
+    scope_ttl_seconds: int = 300  # how long the dataset's first/latest timestamp is remembered
+
+    rate_limit_per_minute: int = 30  # questions per client per minute; 0 = unlimited
 
     sample_dir: Path = ROOT / "sample_data"
     knowledge_dir: Path = ROOT / "knowledge"

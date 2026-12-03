@@ -10,6 +10,7 @@ from statistics import mean
 from typing import Any
 
 from app.repository import Measurement
+from app.timeutil import CET, cet_date
 
 MIN_HOURS_PER_DAY = 18
 MIN_HOURS_PER_8H = 6
@@ -39,7 +40,7 @@ def series_for(rows: list[Measurement], sensor_id: str, pollutant: str) -> list[
 
 
 def fmt_time(t: datetime) -> str:
-    return t.strftime("%Y-%m-%d %H:%M UTC")
+    return t.astimezone(CET).strftime("%Y-%m-%d %H:%M CET")
 
 
 def r1(x: float | None) -> float | None:
@@ -51,7 +52,7 @@ def daily_means(series: list[tuple[datetime, float | None]]) -> dict[date, tuple
     by_day: dict[date, list[float]] = defaultdict(list)
     for t, v in series:
         if v is not None:
-            by_day[t.date()].append(v)
+            by_day[cet_date(t)].append(v)
     return {d: ((mean(vs) if len(vs) >= MIN_HOURS_PER_DAY else None), len(vs)) for d, vs in sorted(by_day.items())}
 
 
@@ -63,7 +64,8 @@ def max_daily_8h_means(series: list[tuple[datetime, float | None]]) -> dict[date
         valid = [v for v in window if v is not None]
         if len(valid) >= MIN_HOURS_PER_8H:
             m = mean(valid)
-            result[end.date()] = max(result.get(end.date(), m), m)
+            day = cet_date(end)
+            result[day] = max(result.get(day, m), m)
     return result
 
 
@@ -176,7 +178,7 @@ def chart_points(
     series: list[tuple[datetime, float | None]], granularity: str
 ) -> list[tuple[str, float | None]]:
     if granularity == "hour":
-        return [(t.strftime("%Y-%m-%dT%H:00Z"), r1(v)) for t, v in series]
+        return [(t.astimezone(CET).strftime("%Y-%m-%dT%H:00"), r1(v)) for t, v in series]
     return [(d.isoformat(), r1(m)) for d, (m, _) in daily_means(series).items()]
 
 

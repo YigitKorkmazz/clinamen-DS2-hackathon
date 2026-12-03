@@ -11,7 +11,7 @@ a guess and will be adapted once the real dataset is profiled on the day.
 import json
 import math
 import random
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "sample_data"
@@ -26,13 +26,16 @@ SENSORS = [
     (5405, "Sample sensor 5 - Bakovci", "Bakovci", 46.6330, 16.1500, 15, 0.4, ["pm10", "pm25", "no2", "o3"]),
 ]
 
-START = datetime(2026, 11, 1, tzinfo=UTC)
+# Days, rush hours and spikes are on the CET clock (UTC+1, how the app counts days);
+# the "time" field is written in UTC like the real Connector data.
+CET = timezone(timedelta(hours=1))
+START = datetime(2026, 11, 1, tzinfo=CET)
 DAYS = 21
 EPISODE_DAYS = {9, 10, 11, 12}  # an invented winter inversion episode
 GAP_DAYS = {15, 16}  # sensor 5405 reports nothing on these days
 # A short invented evening plume at sensor 5404: its single highest PM10 hour is the
 # highest of all sensors in the last week, while its weekly average stays the lowest.
-SPIKES = {(5404, datetime(2026, 11, 19, 19, tzinfo=UTC)): 96.0, (5404, datetime(2026, 11, 19, 20, tzinfo=UTC)): 88.0}
+SPIKES = {(5404, datetime(2026, 11, 19, 19, tzinfo=CET)): 96.0, (5404, datetime(2026, 11, 19, 20, tzinfo=CET)): 88.0}
 
 
 def traffic_shape(hour: int) -> float:
@@ -67,7 +70,7 @@ def main() -> None:
             sun = max(0.0, math.sin(math.pi * (t.hour - 7) / 10)) if 7 <= t.hour <= 17 else 0.0
             o3 = max(1.0, 18 + 45 * sun - 0.4 * no2 + rng.gauss(0, 4))
             record = {
-                "time": t.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "time": t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "entity_id": sid,
                 "pm1": None,
                 "pm10": round(pm10, 1),
