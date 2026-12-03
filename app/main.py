@@ -44,6 +44,7 @@ from app.tools import AirQualityTools
 from app.interpretation import UnsupportedLanguage, interpret_request
 from app.localization import labels, period_note
 from app.followups import follow_ups
+from app.smalltalk import SUGGESTIONS, small_talk
 
 log = logging.getLogger("ds2agent")
 STATIC = Path(__file__).parent / "static"
@@ -59,6 +60,7 @@ class Session:
     messages: list[ModelMessage] = field(default_factory=list)  # model context of answered requests only
     pending: Pending | None = None  # the open clarifying question and the request it belongs to
     last_frame: Frame | None = None  # the user's explicit choices in the last answered request
+    small_talk: list[tuple[str, str]] = field(default_factory=list)  # recent greetings and replies, no data
 
 
 class Reply(BaseModel):
@@ -254,6 +256,7 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
     scope = await run_in_threadpool(_scope)
     step("scope", "Checking available data", "completed")
     step("understanding", "Understanding your request")
+    relation = None
     try:
         if req.reply and req.reply.option_id != "other":
             frame, _ = apply_option(pending, req.reply.option_id, scope, req.reply.text,
@@ -262,7 +265,7 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
             text = ((req.reply.text if req.reply else req.message) or "").strip()
             if not text and pending:
                 raise ReplyProblem(labels(pending.frame.language)["missing_answer"])
-            frame, _ = await interpret_request(text, scope, app.state.model, app.state.model_settings,
+            frame, relation = await interpret_request(text, scope, app.state.model, app.state.model_settings,
                                                session.last_frame, pending, force_reply=bool(req.reply),
                                                multilingual=app.state.settings.enable_multilingual)
     except ReplyProblem as exc:
@@ -279,6 +282,21 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
         raise HTTPException(502, detail="The request could not be understood reliably. Please rephrase it.") from None
 
     step("understanding", "Understanding your request", "completed")
+    if relation == "chat":
+        # Like any new message, small talk replaces an open question (the page closes it too).
+        step("chat", "Replying")
+        reply = await small_talk(frame.question, session.small_talk, app.state.model, app.state.model_settings)
+        step("chat", "Replying", "completed")
+        session.small_talk = (session.small_talk + [(frame.question, reply)])[-KEEP_TURNS:]
+        return {
+            "session_id": session_id,
+            "type": "answer",
+            "answer": reply,
+            "evidence": None,
+            "settled": None,
+            "follow_ups": [{"label": q, "message": q} for q in SUGGESTIONS],
+            "meta": _meta(small_talk=True),
+        }
     # All languages reach this same gate. Missing extraction is never an analysis default.
     if frame.period and (problem := period_problem(frame.period, scope)):
         frame.period = None

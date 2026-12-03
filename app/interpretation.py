@@ -22,6 +22,7 @@ from pydantic_ai.usage import UsageLimits
 from app.clarify import ISO_DATE, DataScope, Frame, Intent, Metric, Pending, Period, match_sensors
 from app.localization import Language, metric_note
 from app.answer_check import asks_sensor_comparison, asks_sensor_ranking, requested_pollutants
+from app.smalltalk import is_small_talk
 
 Pollutant = Literal["pm10", "pm25", "no2", "o3", "pm1"]
 
@@ -43,7 +44,7 @@ class Interpretation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     language: Language
-    relation: Literal["new", "follow_up", "reply"]
+    relation: Literal["new", "follow_up", "reply", "chat"]
     intent: Intent | None
     ranks_sensors: bool | None
     period: ExtractedPeriod | None
@@ -83,6 +84,8 @@ the backend merges context only after you identify the relationship.
 relation: new = independent request; follow_up = explicitly continues the last answered request;
 reply = answers the pending clarification. If uncertain, choose new, so old choices are not silently reused.
 For an explicit 'Other' reply the backend forces reply. Otherwise a full new question replaces the pending one.
+chat = a greeting, thanks, small talk, or a question about you or what you can do, with no air-quality request
+in it ('hi', 'thanks!', 'who are you?', 'what can you do?'). For chat leave every other field empty.
 intent: inventory = list/explain available sensors; compare = compare/rank sensors; single = one sensor.
 Set intent=null for a short reply/follow-up that does not change it.
 ranks_sensors=true for highest/lowest/best/worst questions. 'Highest PM10' alone does NOT specify metric.
@@ -266,6 +269,9 @@ async def interpret_request(text: str, scope: DataScope | None, model: Model, mo
                               usage_limits=UsageLimits(request_limit=3))
     if not multilingual and result.output.language != "en":
         raise UnsupportedLanguage("This demo currently supports English. Please ask your question in English.")
+    if is_chat(result.output, english, force_reply):
+        frame = Frame(question=text, language=normalized.output.language if normalized else "en")
+        return frame, "chat"
     frame, relation = resolve_interpretation(result.output, english, scope, previous, pending, force_reply)
     frame.language = normalized.output.language if normalized else "en"
     if relation != "reply" or pending is None:
@@ -277,11 +283,20 @@ async def interpret_request(text: str, scope: DataScope | None, model: Model, mo
     return frame, relation
 
 
+def is_chat(value: Interpretation, text: str, force_reply: bool = False) -> bool:
+    """Small talk gets a conversational reply only if nothing in it asks for an analysis."""
+    return (value.relation == "chat" and not force_reply and value.intent is None and not value.ranks_sensors
+            and value.period is None and value.metric is None and not value.pollutants and not value.sensors
+            and not value.all_sensors and not value.unsupported_metric and is_small_talk(text))
+
+
 def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | None,
                            previous: Frame | None = None, pending: Pending | None = None,
                            force_reply: bool = False) -> tuple[Frame, str]:
     validate_interpretation(value, text)
     relation = "reply" if force_reply and pending else value.relation
+    if relation == "chat":
+        relation = "new"  # 'chat' that carries request details is treated as a request
     base = pending.frame if relation == "reply" and pending else previous if relation == "follow_up" else None
     frame = base.model_copy(deep=True) if base else Frame(question=text)
     frame.language = value.language

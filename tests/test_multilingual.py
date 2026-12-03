@@ -36,6 +36,7 @@ FOLLOW = {"en": "And NO2?", "sl": "Kaj pa NO2?", "de": "Und NO2?", "it": "E per 
           "fr": "Et pour le NO2 ?", "tr": "Peki NO2?"}
 OTHER = {"en": "on average", "sl": "povprečje", "de": "Durchschnitt", "it": "media",
          "fr": "moyenne", "tr": "ortalama"}
+CHAT_REPLY = object()  # key in the scripted outputs for the small-talk reply
 OTHER_LABEL = {"en": "Other", "sl": "Drugo", "de": "Andere", "it": "Altro", "fr": "Autre", "tr": "Diğer"}
 
 
@@ -59,6 +60,8 @@ def api(monkeypatch, tmp_path):
             prompts = [p.content for m in messages for p in getattr(m, "parts", []) if isinstance(p, UserPromptPart)]
             request = next(json.loads(p) for p in prompts if str(p).startswith('{"message":'))
             return ModelResponse(parts=[ToolCallPart("interpret_request", outputs[request["message"]])])
+        if not info.function_tools and not info.output_tools:  # the small-talk reply: plain text, no tools
+            return ModelResponse(parts=[TextPart(outputs.get(CHAT_REPLY, "Hi! I'm clinamen, an air-quality chatbot."))])
         last = max(i for i, m in enumerate(messages) if any(isinstance(p, UserPromptPart)
                    and "<pyai:retry_feedback>" not in str(p.content) for p in getattr(m, "parts", [])))
         returns = [p for m in messages[last:] for p in getattr(m, "parts", []) if isinstance(p, ToolReturnPart)]
@@ -345,3 +348,61 @@ async def test_local_ollama_uses_native_json_schema_not_output_tool_calls():
     assert frame.missing() == ["period", "metric"]
     assert seen[0]["response_format"]["type"] == "json_schema"
     assert not seen[0].get("tools")
+
+
+def test_greeting_gets_a_chat_reply_without_any_analysis(api, monkeypatch):
+    c, outputs = api
+    c.app.state.settings.enable_multilingual = False
+    outputs["hi"] = {"language": "en", "relation": "chat"}
+    outputs["who are you?"] = {"language": "en", "relation": "chat"}
+    fetch = Mock(side_effect=AssertionError("Small talk must not read data"))
+    monkeypatch.setattr(c.app.state.repo, "measurements", fetch)
+    first = post(c, "hi")
+    assert first["type"] == "answer" and first["evidence"] is None and first["meta"]["small_talk"]
+    assert "chatbot" in first["answer"] and first["follow_ups"]
+    second = post(c, "who are you?", first["session_id"])
+    assert second["type"] == "answer"
+    assert len(c.app.state.sessions[first["session_id"]].small_talk) == 2
+    fetch.assert_not_called()
+
+
+def test_chat_reply_cannot_state_a_measurement(api):
+    c, outputs = api
+    c.app.state.settings.enable_multilingual = False
+    outputs["hi"] = {"language": "en", "relation": "chat"}
+    outputs[CHAT_REPLY] = "Hi! PM10 was 42 µg/m³ today."
+    body = post(c, "hi")
+    assert body["type"] == "answer" and "42" not in body["answer"] and "clinamen" in body["answer"]
+
+
+@pytest.mark.parametrize("message, output", [
+    ("hi, which sensor had the highest PM10?", {"language": "en", "relation": "chat"}),
+    ("hello PM10", {"language": "en", "relation": "chat", "pollutants": ["pm10"], "evidence": {"pollutant": "PM10"}}),
+])
+def test_chat_label_never_skips_a_data_request(api, message, output):
+    c, outputs = api
+    c.app.state.settings.enable_multilingual = False
+    outputs[message] = output
+    body = post(c, message)
+    assert body["type"] == "clarification"
+
+
+def test_small_talk_replaces_an_open_question(api):
+    c, outputs = api
+    c.app.state.settings.enable_multilingual = False
+    outputs[QUESTIONS["en"]] = ambiguous("en")
+    outputs["thanks"] = {"language": "en", "relation": "chat"}
+    first = post(c, QUESTIONS["en"])
+    assert post(c, "thanks", first["session_id"])["type"] == "answer"
+    assert choose(c, first, "latest_week").status_code == 409
+
+
+@pytest.mark.parametrize("reply, claims", [
+    ("Ask me about PM10, PM2.5, NO2 or O3!", False),
+    ("PM 2.5 and PM1 are both tracked.", False),
+    ("It was 3 times higher yesterday.", True),
+    ("NO2 reached 40.", True),
+])
+def test_chat_reply_number_check(reply, claims):
+    from app.smalltalk import states_a_number
+    assert states_a_number(reply) is claims
