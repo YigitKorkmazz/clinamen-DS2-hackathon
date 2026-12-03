@@ -139,6 +139,36 @@ def summarize(
     return out
 
 
+def limit_fact(c: dict[str, Any], unit: str) -> str:
+    if "hours_above" in c:
+        return f"{c['rule']}: {c['hours_above']} of {c['hours_evaluated']} hours were above {c['limit']} {unit}."
+    if c["days_evaluated"] == 0:
+        return f"{c['rule']}: no day had enough readings to check."
+    what = "highest 8-hour average" if "highest_8h_average" in c else "daily average"
+    dates = f" ({', '.join(c['dates_above'])})" if c["days_above"] else ""
+    return (f"{c['rule']}: the {what} was above {c['limit']} {unit} on {c['days_above']} of "
+            f"{c['days_evaluated']} days{dates}.")
+
+
+LIMIT_RESULT_KEYS = ("days_evaluated", "days_above", "dates_above", "highest_daily_average", "highest_8h_average",
+                     "hours_evaluated", "hours_above")
+IN_RECORDS_READ = "_in_records_read"
+
+
+def limit_verdicts(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Limit checks computed from a read that stopped early. Fields only, for the model to phrase: each
+    result is named after what it covers and carries certain=False, so none reads as a settled outcome."""
+    out = []
+    for c in checks:
+        evaluated = c.get("days_evaluated", c.get("hours_evaluated", 0))
+        above = c.get("days_above", c.get("hours_above", 0))
+        verdict = "nothing_to_check" if not evaluated else "above_limit" if above else "none_above_limit"
+        out.append({**{k: v for k, v in c.items() if k not in LIMIT_RESULT_KEYS},
+                    "verdict": verdict + IN_RECORDS_READ, "certain": False,
+                    **{k + IN_RECORDS_READ: c[k] for k in LIMIT_RESULT_KEYS if k in c}})
+    return out
+
+
 def summary_facts(sensor_name: str, s: dict[str, Any]) -> list[str]:
     """Plain-language statements written by code from a summary; the model may
     rephrase them but should not need to compute or interpret anything."""
@@ -153,18 +183,7 @@ def summary_facts(sensor_name: str, s: dict[str, Any]) -> list[str]:
         "compared with daily or annual limits.",
         f"Highest single hourly value: {s['highest_hourly']['value']} {unit} at {s['highest_hourly']['time']}.",
     ]
-    for c in s.get("limit_checks", []):
-        if "hours_above" in c:
-            facts.append(f"{c['rule']}: {c['hours_above']} of {c['hours_evaluated']} hours were above {c['limit']} {unit}.")
-        elif c["days_evaluated"] == 0:
-            facts.append(f"{c['rule']}: no day had enough readings to check.")
-        else:
-            what = "highest 8-hour average" if "highest_8h_average" in c else "daily average"
-            dates = f" ({', '.join(c['dates_above'])})" if c["days_above"] else ""
-            facts.append(
-                f"{c['rule']}: the {what} was above {c['limit']} {unit} on {c['days_above']} of "
-                f"{c['days_evaluated']} days{dates}."
-            )
+    facts += [limit_fact(c, unit) for c in s.get("limit_checks", [])]
     if s.get("no_daily_limit_now"):
         facts.append(s["no_daily_limit_now"])
     if s.get("no_limit"):

@@ -570,6 +570,16 @@ CHECK_NOTES: dict[str, dict[str, str]] = {
         "el": "Δεν αναφέρθηκε ότι η σύγκριση είναι ελλιπής: {detail}.",
         "ro": "Nu s-a spus că comparația este incompletă: {detail}.",
     },
+    "settled_limit": {
+        "sl": "Rezultat glede mejne vrednosti je bil po delno prebranih podatkih podan kot gotov.",
+        "hu": "A részleges beolvasás után egy határérték-eredményt biztosként közölt.",
+        "de": "Ein Grenzwert-Ergebnis wurde trotz nur teilweise gelesener Daten als gesichert dargestellt.",
+        "it": "Un risultato sui limiti era presentato come certo nonostante i dati letti solo in parte.",
+        "fr": "Un résultat sur une limite était présenté comme certain malgré des données lues en partie seulement.",
+        "tr": "Veriler yalnızca kısmen okunduğu halde bir sınır değeri sonucu kesinmiş gibi verildi.",
+        "el": "Ένα αποτέλεσμα για το όριο δόθηκε ως βέβαιο, αν και διαβάστηκε μόνο μέρος των δεδομένων.",
+        "ro": "Un rezultat privind limita a fost prezentat ca sigur, deși datele au fost citite doar parțial.",
+    },
     "partial_read": {
         "sl": "Ni bilo povedano, da je bil prebran le del podatkov.",
         "hu": "Nem jelezte, hogy az adatoknak csak egy részét olvasta be.",

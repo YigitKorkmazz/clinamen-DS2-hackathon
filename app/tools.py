@@ -81,6 +81,10 @@ def clean_rank_by(value) -> str | None:
     return key
 
 
+# No "not" or "no": the translator insists on a plain negation for those.
+UNCERTAIN_LIMIT = "Uncertain, only from the records that were read: "
+
+
 class AirQualityTools:
     def __init__(
         self,
@@ -324,7 +328,10 @@ class AirQualityTools:
         else:
             self._note_completeness(sensor, summary)
             self._chart(key, start, end, [(sensor, series)])
-        self._facts(facts)
+        shown, facts = self._limit_facts(facts, [summary], bool(incomplete))
+        self._facts(shown)
+        if incomplete:
+            summary = self._unconfirmed(summary)
         return {
             "sensor": sensor.public(),
             "summary": summary,
@@ -382,7 +389,12 @@ class AirQualityTools:
             # a ranking by single hourly values is only visible on an hourly chart
             hourly = rank_by == "highest_hourly" and end - start <= timedelta(days=HOURLY_PEAK_CHART_MAX_DAYS)
             self._chart(key, start, end, chart_input, force_hourly=hourly)
-        self._facts(facts)
+        shown, facts = self._limit_facts(facts, [s for _, s in summaries], bool(incomplete))
+        self._facts(shown)
+        if incomplete:
+            for key_name, _ in analysis.RANK_KEYS.values():
+                if key_name in ranking:
+                    ranking[key_name] = [self._unconfirmed(row) for row in ranking[key_name]]
         if incomplete and ranking["comparison_is_complete"]:
             del ranking["comparison_is_complete"]  # nothing is known to be complete after a partial read
         return {
@@ -552,7 +564,10 @@ class AirQualityTools:
             facts.insert(0, incomplete)
         if chart_input:
             self._chart(key, start, end, chart_input)
-        self._facts(facts)
+        shown, facts = self._limit_facts(facts, list(summaries.values()), bool(incomplete))
+        self._facts(shown)
+        verdicts = [{"sensor_name": s.name, **v} for s in placed if incomplete
+                    for v in analysis.limit_verdicts(summaries[s.id].get("limit_checks", []))]
         return {
             "period": {"start": analysis.fmt_time(start), "end": analysis.fmt_time(end)},
             "ranked_by": rank_by,
@@ -563,6 +578,7 @@ class AirQualityTools:
             "facts": facts,
             "pollutant_info": self._info(key),
             **({"data_read_incomplete": True} if incomplete else {}),
+            **({"limit_verdicts": verdicts} if verdicts else {}),
         }
 
     # ---- places and traffic -----------------------------------------------------
@@ -730,6 +746,23 @@ class AirQualityTools:
             "so the figures below may be incomplete or wrong. Tell the user this before anything else and "
             "do not present counts of days over a limit as certain."
         )
+
+    def _limit_facts(self, facts: list[str], summaries: list[dict[str, Any]], incomplete: bool) -> tuple[list[str], list[str]]:
+        """(facts shown to the user, facts given to the model). After a partial read the flat limit sentences
+        are kept from the model, which gets limit_verdicts instead, and are marked where the user sees them."""
+        if not incomplete:
+            return facts, facts
+        limits = {analysis.limit_fact(c, s["unit"]) for s in summaries for c in s.get("limit_checks", [])}
+        return ([UNCERTAIN_LIMIT + f if f in limits else f for f in facts],
+                [f for f in facts if f not in limits])
+
+    @staticmethod
+    def _unconfirmed(row: dict[str, Any]) -> dict[str, Any]:
+        """A summary or ranking row with its limit checks restated as unconfirmed verdicts."""
+        if "limit_checks" not in row:
+            return row
+        return {**{k: v for k, v in row.items() if k != "limit_checks"},
+                "limit_verdicts": analysis.limit_verdicts(row["limit_checks"])}
 
     def _facts(self, facts: list[str]) -> None:
         for f in facts:

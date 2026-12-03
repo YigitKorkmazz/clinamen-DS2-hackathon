@@ -22,6 +22,7 @@ from typing import Any
 
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart, UserPromptPart
 
+from app.analysis import IN_RECORDS_READ
 from app.repository import normalize_pollutant
 
 # NO2 and O3 written with a space count only in capitals: "2 o 3 giorni", "o 3 senzorjih" and "no 2" are words.
@@ -308,6 +309,93 @@ def _ranking_rows(result: dict[str, Any]) -> list[Any]:
     return []
 
 
+def _limit_checks(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """The limit checks of a summary or ranking row; after a partial read they arrive as limit_verdicts."""
+    verdicts = [{k.removesuffix(IN_RECORDS_READ): v for k, v in c.items()} for c in row.get("limit_verdicts", [])]
+    return row.get("limit_checks", []) + verdicts
+
+
+def _unconfirmed_limits(results: list[Any]) -> set[float]:
+    """Limit values whose result rests on a read that stopped early."""
+    found: set[float] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            found.update(float(c["limit"]) for c in value.get("limit_verdicts", []) if "limit" in c)
+            for v in value.values():
+                walk(v)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v)
+
+    walk(results)
+    return found
+
+
+# Words that make a sentence a limit result, and words that keep such a result from sounding settled.
+LIMIT_WORDS = {
+    "en": ("limit", "threshold"), "sl": (" mej", " prag"), "hu": ("hatar", "kuszob"), "de": ("grenz", "schwelle"),
+    "it": ("limit", "soglia"), "fr": ("limit", "seuil"), "tr": ("sınır", "limit", " esig", " esik"),
+    "el": (" ορι",), "ro": ("limit", " prag"),
+}
+RESULT_WORDS = {
+    "en": (" above ", " over ", "exceed", " below ", " under ", " within ", "breach", "violat", "reach"),
+    "sl": (" nad ", "preseg", "presez", " pod ", "znotraj", "prekora", " dosez", "krsit"),
+    "hu": (" felett", " folott", "tullep", "atlep", "meghalad", "haladta", " halad", " alatt", "lepte", " lepi ", " elert"),
+    "de": (" uber", "uberschr", " unter", "eingehalten", "oberhalb", "unterhalb", "erreicht"),
+    "it": (" sopra ", "super", " oltre ", " sotto ", " entro ", "rispettat", "raggiunt"),
+    "fr": ("dessus", "depass", "dessous", " sous ", "respect", "au dela", "superieur", "inferieur", "atteint"),
+    "tr": ("ustun", "uzerin", " astı", " asıl", " asma", " asan", " asmı", "altın", "gecme", "gecil", "gecti"),
+    "el": ("πανω", "υπερβ", "υπερεβ", "ξεπερ", "κατω", "εντος"),
+    "ro": (" peste ", "depas", " sub ", "incadr", "respect", "atins"),
+}
+UNCERTAIN_WORDS = {
+    "en": ("uncertain", "not certain", "not be certain", "cannot be confirmed", "can't be confirmed", "cannot confirm",
+           "can't confirm", "not confirmed", "unconfirmed", "cannot be sure", "can't be sure", "partial", "incomplete",
+           "missing", " available ", " at least ", "so far", "was read", "were read", "records read", "data read",
+           "could be read", "records that", "data that", "based on"),
+    "sl": ("negotov", "ni gotovo", "ni zanesljiv", "ni mogoce potrditi", "ne moremo potrditi", "ni potrjen",
+           "nepotrjen", " delno", " delni", "nepopol", "manjka", "vsaj", "razpolozljiv", "na voljo", "prebran",
+           "ni dokoncn"),
+    "hu": ("bizonytalan", "nem biztos", "nem erositheto", "nem igazolhato", "nem vegleges", "hianyos", "reszleges",
+           "reszben", "legalabb", "rendelkezesre allo", "elerheto", "olvas"),
+    "de": ("unsicher", "nicht sicher", "nicht gesichert", "nicht bestatig", "unbestatigt", "unvollstandig",
+           "teilweise", " teil der", "mindestens", "verfugbar", "vorliegend", "gelesen", "soweit", "nicht abschlie"),
+    "it": ("incert", "non e certo", "non certo", "non confermat", "non si puo confermare", "possibile confermare",
+           "parzial", "incomplet", "almeno", "disponibil", " lett", "non definitiv"),
+    "fr": ("incertain", "pas certain", "pas confirm", "de confirmer", "etre confirm", "partiel", "incomplet",
+           "au moins", "disponible", " lues ", " lus ", " lue ", " lu ", "pas definit"),
+    "tr": ("belirsiz", "kesin degil", "dogrulanam", "dogrulanmam", "teyit", "soylenem", "eksik", "kısmi", " en az ",
+           "okunan", "okunabilen", "eldeki", "mevcut veri", "mevcut kayıt", "verilere gore", "kayıtlara gore"),
+    "el": ("αβεβαι", "δεν ειναι βεβαι", "επιβεβαιω", "ελλιπ", "μερικ", " μερος", "τουλαχιστον", "διαθεσιμ",
+           "διαβαστ", "διαβασ", "αναγνωσ"),
+    "ro": ("nesigur", "nu este sigur", "nu e sigur", "nu se poate confirma", "nu poate fi confirmat", "neconfirmat",
+           "incomplet", "partial", "cel putin", "disponibil", " citit", "nu este definitiv"),
+}
+
+
+def settled_limit_claims(answer: str, limits: set[float], language: str | None = None) -> list[str]:
+    """Sentences that give a limit result as settled. A sentence is a limit result when it compares
+    (above, below, exceeded ...) and names a limit, itself or in the sentence that introduced it."""
+    named_words, result_words = _words(LIMIT_WORDS, language), _words(RESULT_WORDS, language)
+    unsure_words = _words(UNCERTAIN_WORDS, language)
+    found: list[str] = []
+    introduced = False  # the sentence before named a limit without giving a result
+    for sentence in _sentences(answer):
+        if not sentence.strip():
+            continue
+        spaced = _spaced(sentence)
+        bare = DAY_OF_MONTH.sub(" ", _plain(TIME.sub(" ", DATE.sub(" ", _iso_dates(sentence)))))
+        named = any(w in spaced for w in named_words) or any(
+            v in limits for m in NUMBER.finditer(bare) for v in _readings(m.group(0)))
+        result = any(w in spaced for w in result_words)
+        question = sentence.rstrip(" *_)»\"").endswith(("?", "\u037e") if language != "el" else ("?", "\u037e", ";"))
+        if result and (named or introduced) and not question and not any(w in spaced for w in unsure_words):
+            found.append(sentence.strip())
+        introduced = named and not result
+    return found
+
+
 def _summaries(results: list[Any]) -> list[tuple[float, set[float], set[float]]]:
     """(period average, daily limit values, day counts of those checks) per summary or ranking row."""
     out = []
@@ -318,7 +406,7 @@ def _summaries(results: list[Any]) -> list[tuple[float, set[float], set[float]]]
         rows += _ranking_rows(r)
         for row in rows:
             if isinstance(row, dict) and row.get("period_average") is not None:
-                daily = [c for c in row.get("limit_checks", []) if "days_above" in c and "highest_8h_average" not in c]
+                daily = [c for c in _limit_checks(row) if "days_above" in c and "highest_8h_average" not in c]
                 if daily:
                     limits = {float(c["limit"]) for c in daily}
                     counts = {float(c[k]) for c in daily for k in ("days_above", "days_evaluated")}
@@ -334,7 +422,7 @@ def _exceedances_now(results: list[Any]) -> set[int]:
         rows = [r["summary"]] if isinstance(r.get("summary"), dict) else []
         rows += _ranking_rows(r)
         for row in rows:
-            for c in row.get("limit_checks", []) if isinstance(row, dict) else []:
+            for c in _limit_checks(row) if isinstance(row, dict) else []:
                 n = c.get("days_above", c.get("hours_above", 0))
                 if c.get("in_force") == "now" and n:
                     counts.add(int(n))
@@ -623,6 +711,14 @@ def check_answer(
         problems.append(Problem("exceedance",
             "The facts say the limit in force now was exceeded ("
             + listed + " days/hours). Say how many, and do not call the air quality good.", listed))
+
+    # 3g. after a partial read no limit result is settled, in either direction
+    if unconfirmed := _unconfirmed_limits(g.current_results):
+        for claim in settled_limit_claims(answer, unconfirmed, language)[:1]:
+            problems.append(Problem("settled_limit",
+                "Only part of the data was read, so no limit result is certain (limit_verdicts, certain=false). "
+                f"This sentence states one as settled: '{claim[:160]}'. In every sentence that gives a limit result, "
+                "say that it holds only for the records that were read.", claim[:80]))
 
     # 3f. traffic: no cause may be claimed unless the verdict says traffic may have contributed
     verdicts = _traffic_verdicts(g.current_results)
