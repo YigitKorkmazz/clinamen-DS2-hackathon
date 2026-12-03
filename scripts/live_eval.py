@@ -51,7 +51,8 @@ def in_slovenian(r):
 
 
 def mentions_incomplete(r):
-    return any(w in fold(r["answer"]) for w in INCOMPLETE_WORDS)
+    answer = fold(r["answer"])
+    return any(w in answer for w in (*INCOMPLETE_WORDS, "uncertain", "less certain", "low data completeness"))
 
 
 def period_is(start, end):

@@ -17,8 +17,12 @@ COPY sample_data ./sample_data
 # Defaults for the deployed agent; the chart's values override them.
 ENV PATH="/app/.venv/bin:$PATH" \
     DATA_MODE=connector \
-    LLM_PROVIDER=anthropic \
-    LLM_MODEL=claude-opus-5-5 \
+    LLM_PROVIDER=azure \
+    LLM_MODEL=gpt-5.4 \
+    AZURE_OPENAI_DEPLOYMENT=gpt-5.4 \
+    AZURE_OPENAI_API_VERSION=2025-04-01-preview \
+    AZURE_OPENAI_USE_RESPONSES=true \
+    AZURE_OPENAI_REASONING_EFFORT=low \
     CACHE_DIR=/tmp/ds2cache
 
 EXPOSE 8080

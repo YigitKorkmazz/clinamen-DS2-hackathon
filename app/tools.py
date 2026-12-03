@@ -27,7 +27,7 @@ from app.repository import AirQualityRepository, District, Sensor, TrafficCounte
 from app.timeutil import cet_date, day_end, day_start
 
 HOURLY_CHART_MAX_DAYS = 2
-MAX_COMPARED_SENSORS = 8
+MAX_CHART_SENSORS = 8  # presentation only: comparisons always include every sensor
 MAX_WEEKS_BACK = 52
 NULL_STRINGS = {"", "null", "none", "undefined", "nan", "n/a"}
 HOURLY_PEAK_CHART_MAX_DAYS = 14
@@ -334,10 +334,9 @@ class AirQualityTools:
     def _compare(self, pollutant, sensor_ids, start_date, end_date, weeks_back, rank_by="period_average") -> dict[str, Any]:
         key = self._pollutant(pollutant)
         if sensor_ids:
-            sensors = [self._sensor(sid) for sid in sensor_ids[:MAX_COMPARED_SENSORS]]
+            sensors = [self._sensor(sid) for sid in dict.fromkeys(sensor_ids)]
         else:
             sensors = [s for s in self._all_sensors() if not s.pollutants or key in s.pollutants]
-            sensors = sensors[:MAX_COMPARED_SENSORS]
         skipped = [s.id for s in sensors if s.pollutants and key not in s.pollutants]
         sensors = [s for s in sensors if s.id not in skipped]
         if len(sensors) < 2:
@@ -375,6 +374,15 @@ class AirQualityTools:
                 + ", ".join(names[sid] for sid in weak) + ")."
             )
         if chart_input:
+            if len(chart_input) > MAX_CHART_SENSORS:
+                # Keep the winner visible even when it was last in the catalogue.
+                order = {row["sensor_id"]: i for i, row in enumerate(rows)}
+                chart_input.sort(key=lambda item: order[item[0].id])
+                chart_input = chart_input[:MAX_CHART_SENSORS]
+                self.evidence.warn(
+                    f"The chart shows the top {MAX_CHART_SENSORS} sensors by the selected measure; "
+                    f"the ranking includes all {len(sensors)} sensors."
+                )
             # a ranking by single hourly values is only visible on an hourly chart
             hourly = rank_by == "highest_hourly" and end - start <= timedelta(days=HOURLY_PEAK_CHART_MAX_DAYS)
             self._chart(key, start, end, chart_input, force_hourly=hourly)
@@ -392,11 +400,11 @@ class AirQualityTools:
         key = self._pollutant(pollutant)
         info = self.limits["pollutants"][key]
         if sensor_ids:
-            sensors = [self._sensor(sid) for sid in sensor_ids[:MAX_COMPARED_SENSORS]]
+            sensors = [self._sensor(sid) for sid in dict.fromkeys(sensor_ids)]
             for s in sensors:
                 self._check_measures(s, key)
         else:
-            sensors = [s for s in self._all_sensors() if not s.pollutants or key in s.pollutants][:MAX_COMPARED_SENSORS]
+            sensors = [s for s in self._all_sensors() if not s.pollutants or key in s.pollutants]
         start, end = self._window(start_date, end_date, weeks_back)
         counters = self._counters()
         nearest = {s.id: self._nearest_counter(s, counters) for s in sensors}
@@ -431,6 +439,14 @@ class AirQualityTools:
                     chart_air.append((s, series))
                     chart_traffic[counter.id] = (counter, counter_series)
             if chart_air:
+                if len(chart_air) > MAX_CHART_SENSORS:
+                    self.evidence.warn(
+                        f"The charts show {MAX_CHART_SENSORS} of the {len(chart_air)} sensors checked against "
+                        "traffic; the results include all of them."
+                    )
+                    chart_air = chart_air[:MAX_CHART_SENSORS]
+                    shown = {nearest[s.id][0].id for s, _ in chart_air}
+                    chart_traffic = {cid: v for cid, v in chart_traffic.items() if cid in shown}
                 self._chart(key, start, end, chart_air)
                 self._traffic_chart(start, end, list(chart_traffic.values()))
         if len(results) == 1:
@@ -824,7 +840,7 @@ class AirQualityTools:
                 title=f"{info['name']} - {'hourly values' if granularity == 'hour' else 'daily averages'}",
                 unit=info["unit"],
                 granularity=granularity,
-                series=[ChartSeries(name=s.name, points=analysis.chart_points(series, granularity)) for s, series in data],
+                series=[ChartSeries(name=s.name, points=analysis.chart_points(series, granularity, start, end)) for s, series in data],
                 limit_value=check["value"] if check else None,
                 limit_label=check["label"] if check else None,
             )

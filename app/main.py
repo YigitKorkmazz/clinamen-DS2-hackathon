@@ -7,13 +7,14 @@ import logging
 import uuid
 import asyncio
 import json
+import hashlib
 from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
@@ -47,6 +48,7 @@ from app.sample_transport import SampleTransport
 from app.tools import AirQualityTools
 from app.interpretation import UnsupportedLanguage, interpret_request
 from app.localization import labels, period_note
+from app.followups import follow_ups
 
 log = logging.getLogger("ds2agent")
 STATIC = Path(__file__).parent / "static"
@@ -131,8 +133,14 @@ def trim_history(messages: list[ModelMessage]) -> list[ModelMessage]:
 
 
 @app.get("/")
-def index() -> FileResponse:
-    return FileResponse(STATIC / "index.html")
+def index() -> HTMLResponse:
+    # Content fingerprints prevent a refreshed page mixing new markup with old
+    # cached scripts or styles after a deployment (or a local development edit).
+    html = (STATIC / "index.html").read_text()
+    for name in ("vendor/leaflet/leaflet.css", "vendor/leaflet/leaflet.js", "app.css", "sensor-map.css", "sensor-map.js", "app.js"):
+        version = hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:12]
+        html = html.replace(f'"static/{name}"', f'"static/{name}?v={version}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/health")
@@ -368,6 +376,7 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
             + "\n".join(f"- {f}" for f in evidence.key_facts),
             "evidence": evidence.model_dump(mode="json"),
             "settled": frame.settled_summary(scope),
+            "follow_ups": follow_ups(session.last_frame, scope, evidence),
             "meta": _meta(fallback=True),
         }
     except ModelAPIError as exc:
@@ -391,6 +400,7 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
         "answer": result.output,
         "evidence": evidence.model_dump(mode="json"),
         "settled": done.settled_summary(scope),
+        "follow_ups": follow_ups(session.last_frame, scope, evidence),
         "meta": _meta(),
     }
 
