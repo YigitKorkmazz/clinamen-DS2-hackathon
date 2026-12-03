@@ -51,65 +51,67 @@ def test_comparison_includes_ninth_sensor_and_keeps_winner_on_chart(tmp_path, id
     assert any("ranking includes all 9 sensors" in warning for warning in evidence.warnings)
 
 
-def test_measurement_offset_and_hourly_labels_refer_to_the_same_utc_instant():
+def test_measurement_offset_and_hourly_labels_refer_to_the_same_instant():
     row = normalize_measurement({"entity_id": "1", "time": "2026-11-08T01:15:00+01:00", "pm10": 10})
     assert row.time == START + timedelta(minutes=15)
     assert row.time.utcoffset() == timedelta(0)
     assert analysis.chart_points(analysis.series_for([row], "1", "pm10"), "hour") == [
-        ("2026-11-08T00:00Z", 10.0)]
+        ("2026-11-08T01:00", 10.0)]  # labels are CET
 
 
-def test_equivalent_instants_group_in_one_utc_hour_even_for_direct_measurements():
+def test_equivalent_instants_group_in_one_hour_even_for_direct_measurements():
     rows = [Measurement(START + timedelta(minutes=15), "1", {"pm10": 10}),
             Measurement(datetime(2026, 11, 8, 1, 45, tzinfo=timezone(timedelta(hours=1))), "1", {"pm10": 30})]
     assert analysis.series_for(rows, "1", "pm10") == [(START, 20.0)]
 
 
-def test_daily_completeness_uses_utc_days_at_midnight():
-    local_start = datetime(2026, 11, 8, tzinfo=timezone(timedelta(hours=1)))
+def test_daily_completeness_uses_cet_days_whatever_the_source_offset():
+    # 20:00 at UTC-2 is 22:00 UTC, which is 23:00 CET on 7 November: one hour before the CET midnight.
+    local_start = datetime(2026, 11, 7, 20, tzinfo=timezone(timedelta(hours=-2)))
     rows = [Measurement(local_start + timedelta(hours=h), "1", {"pm10": 60}) for h in range(18)]
     series = analysis.series_for(rows, "1", "pm10")
     daily = analysis.daily_means(series)
     assert daily[datetime(2026, 11, 7).date()] == (None, 1)
     assert daily[START.date()] == (None, 17)
-    summary = analysis.summarize(series, "pm10", START - timedelta(hours=1), START + timedelta(hours=17),
+    summary = analysis.summarize(series, "pm10", START - timedelta(hours=2), START + timedelta(hours=16),
                                  analysis.load_limits(Settings().knowledge_dir))
     assert summary["limit_checks"][0]["days_evaluated"] == 0
-    assert analysis.fmt_time(local_start) == "2026-11-07 23:00 UTC"
+    assert analysis.fmt_time(local_start) == "2026-11-07 23:00 CET"
 
 
-def test_latest_week_boundaries_are_calculated_from_utc_date():
+def test_latest_week_boundaries_are_calculated_from_cet_date():
     settings = Settings(llm_provider="test")
     repo = AirQualityRepository(None, settings)
-    repo.latest_time = lambda: (datetime(2026, 11, 8, 0, 30, tzinfo=timezone(timedelta(hours=1))), None)
+    # 23:30 UTC on 7 November already belongs to 8 November in CET.
+    repo.latest_time = lambda: (datetime(2026, 11, 7, 23, 30, tzinfo=UTC), None)
     start, end, _ = repo.default_window()
-    assert start == datetime(2026, 11, 1, tzinfo=UTC)
+    assert start == datetime(2026, 11, 1, 23, tzinfo=UTC)  # 2 November 00:00 CET
     assert end == datetime(2026, 11, 7, 23, 59, 59, tzinfo=UTC)
 
 
 def test_hourly_chart_preserves_internal_and_boundary_gaps():
     points = analysis.chart_points([(START + timedelta(hours=1), 10), (START + timedelta(hours=3), 30)],
                                    "hour", START, START + timedelta(hours=4, minutes=59))
-    assert points == [("2026-11-08T00:00Z", None), ("2026-11-08T01:00Z", 10),
-                      ("2026-11-08T02:00Z", None), ("2026-11-08T03:00Z", 30),
-                      ("2026-11-08T04:00Z", None)]
+    assert points == [("2026-11-08T01:00", None), ("2026-11-08T02:00", 10),
+                      ("2026-11-08T03:00", None), ("2026-11-08T04:00", 30),
+                      ("2026-11-08T05:00", None)]
 
 
 def test_daily_chart_preserves_empty_days_and_requested_boundaries():
-    series = [(START + timedelta(days=d, hours=h), 20.0) for d in (1, 3) for h in range(24)]
-    points = analysis.chart_points(series, "day", START, START + timedelta(days=4, hours=23))
+    series = [(START + timedelta(days=d, hours=h - 1), 20.0) for d in (1, 3) for h in range(24)]  # whole CET days
+    points = analysis.chart_points(series, "day", START, START + timedelta(days=4, hours=22))
     assert points == [("2026-11-08", None), ("2026-11-09", 20.0), ("2026-11-10", None),
                       ("2026-11-11", 20.0), ("2026-11-12", None)]
 
 
 def test_chart_callers_without_bounds_preserve_internal_gaps():
     assert analysis.chart_points([(START, 10), (START + timedelta(hours=2), 30)], "hour") == [
-        ("2026-11-08T00:00Z", 10), ("2026-11-08T01:00Z", None), ("2026-11-08T02:00Z", 30)]
+        ("2026-11-08T01:00", 10), ("2026-11-08T02:00", None), ("2026-11-08T03:00", 30)]
     assert analysis.chart_points([], "hour") == []
 
 
 def test_empty_chart_with_explicit_bounds_keeps_empty_timeline():
-    assert analysis.chart_points([], "day", START, START + timedelta(days=1)) == [
+    assert analysis.chart_points([], "day", START, START + timedelta(days=1, hours=22)) == [
         ("2026-11-08", None), ("2026-11-09", None)]
 
 

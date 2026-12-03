@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from app.answer_check import requested_pollutants
 from app.repository import POLLUTANTS, Sensor, fold
+from app.timeutil import cet_date
 from app.localization import Language, labels
 
 Slot = Literal["period", "metric", "pollutant", "sensor"]
@@ -81,12 +82,14 @@ INVENTORY = re.compile(
     r"|^\s*(?:list|show)\s+(?:me\s+)?(?:all\s+)?(?:the\s+)?(?:air\s+quality\s+)?sensors\b"
 )
 COMPARE = re.compile(
-    r"\b(?:compar\w*|rank\w*|which\s+(?:sensor|sensors|place|station|area|location)|where|across|all\s+(?:the\s+)?sensors"
+    r"\b(?:compar\w*|rank\w*|which\s+(?:sensor|sensors|place|station|area|location|district|neighbou?rhood)|where|across"
+    r"|districts|all\s+(?:the\s+)?sensors"
     r"|each\s+sensor|every\s+sensor)\b"
 )
 FOLLOW_UP = re.compile(
     r"^\s*(?:and|what\s+about|how\s+about|same|also|then|ok|okay)\b"
     r"|\b(?:same|before\s+that|after\s+that|instead|that\s+week|that\s+period|those)\b"
+    r"|\b(?:was|is)\s+(?:it|that)\s+(?:\w+\s+)?(?:the\s+)?traffic\b"
 )
 NEW_REQUEST_START = re.compile(
     r"^\s*(?:which|what|where|when|how|is|was|are|were|compare|show|list|give|tell|can|could|do|does|did|summari[sz]e)\b"
@@ -194,8 +197,8 @@ class DataScope:
         latest_week = None
         if last:
             start, end, _ = repo.default_window()
-            latest_week = (start.date(), end.date())
-        return cls(sensors, first.date() if first else None, last.date() if last else None, latest_week)
+            latest_week = (cet_date(start), cet_date(end))
+        return cls(sensors, cet_date(first) if first else None, cet_date(last) if last else None, latest_week)
 
     def week(self, weeks_back: int) -> tuple[date, date] | None:
         if not self.latest_week:
@@ -317,6 +320,7 @@ class Frame(BaseModel):
     language: Language = "en"
     clarification_note: str | None = None
     answers: list[str] = Field(default_factory=list)  # how each clarifying question was answered
+    assumed: list[str] = Field(default_factory=list)  # details the backend filled in (and the answer must say so)
 
     @classmethod
     def from_text(cls, text: str, scope: DataScope | None, base: "Frame | None" = None) -> "Frame":
@@ -391,7 +395,8 @@ class Frame(BaseModel):
         lines.append(f"Response language: {self.language}. Keep all explanations in this language.")
         settled = []
         if self.period:
-            settled.append(f"Period: {self.period.describe(None if for_check else scope)}")
+            assumed = " (ASSUMED: the user gave no period; say in one short sentence that you used this one)" if "period" in self.assumed else ""
+            settled.append(f"Period{assumed}: {self.period.describe(None if for_check else scope)}")
         if self.pollutants:
             settled.append("Pollutant: " + ", ".join(POLLUTANT_LABELS[p] for p in self.pollutants))
         if self.sensors:
@@ -413,7 +418,7 @@ class Frame(BaseModel):
     def settled_summary(self, scope: DataScope | None) -> dict[str, str]:
         out = {}
         if self.period:
-            out["period"] = self.period.describe(scope, self.language)
+            out["period"] = self.period.describe(scope, self.language) + (" (assumed)" if "period" in self.assumed else "")
         if self.metric and self.intent == "compare":
             out["metric"] = labels(self.language)[self.metric]
         if self.pollutants:
@@ -645,7 +650,7 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
     done.free_text = {}
     for call in tool_args:
         args = call.get("args", {})
-        if call.get("tool") not in ("compare_sensors", "summarize_air_quality"):
+        if call.get("tool") not in ("compare_sensors", "summarize_air_quality", "check_traffic", "compare_districts"):
             continue
         if not done.period:
             if "weeks_before_latest" in args:
@@ -654,8 +659,17 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
                 done.period = Period(start=date.fromisoformat(args["start_date"]), end=date.fromisoformat(args["end_date"]))
         if not done.pollutants and args.get("pollutant"):
             done.pollutants = [args["pollutant"]]
-        if not done.metric and call["tool"] == "compare_sensors" and args.get("rank_by"):
+        if not done.metric and call["tool"] in ("compare_sensors", "compare_districts") and args.get("rank_by"):
             done.metric = args["rank_by"]
         if not done.sensors and call["tool"] == "summarize_air_quality" and args.get("sensor_id"):
             done.sensors = [str(args["sensor_id"])]
     return done
+
+
+def for_follow_up(frame: Frame) -> Frame:
+    """What the next question may inherit: the period the user was just shown (an assumed one included,
+    so a follow-up like "Was it the traffic?" stays on the same days) and their own choices. The 'assumed'
+    flag is dropped: the answer to the first question already said which period it used."""
+    kept = frame.model_copy(deep=True)
+    kept.assumed = []
+    return kept

@@ -13,16 +13,18 @@ on a guess.
 """
 
 import re
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
-from app import analysis
+from app import analysis, traffic_analysis
 from app.config import Settings
 from app.connector import DataSourceError
 from app.datasets import DatasetNotConfigured
 from app.clarify import SLOT_NAMES, DataScope, Frame
+from app.geo import contains, distance_km
 from app.provenance import ChartSeries, ChartSpec, Evidence
-from app.repository import AirQualityRepository, Sensor, fold, normalize_pollutant
+from app.repository import AirQualityRepository, District, Sensor, TrafficCounter, fold, normalize_pollutant
+from app.timeutil import cet_date, day_end, day_start
 
 HOURLY_CHART_MAX_DAYS = 2
 MAX_CHART_SENSORS = 8  # presentation only: comparisons always include every sensor
@@ -151,6 +153,49 @@ class AirQualityTools:
         args["rank_by"] = args["rank_by"] or "period_average"
         return self._run("compare_sensors", args, self._compare, *args.values())
 
+    def check_traffic(
+        self,
+        pollutant: str,
+        sensor_id: str | list[str] | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        weeks_before_latest: int | None = None,
+    ) -> dict[str, Any]:
+        args = {
+            "pollutant": pollutant,
+            "sensor_ids": clean_ids(sensor_id),
+            "start_date": clean(start_date),
+            "end_date": clean(end_date),
+            "weeks_before_latest": clean(weeks_before_latest),
+        }
+        if refusal := self._normalize(args) or self._gate("check_traffic", args):
+            return refusal
+        return self._run("check_traffic", args, self._check_traffic, *args.values())
+
+    def compare_districts(
+        self,
+        pollutant: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        weeks_before_latest: int | None = None,
+        rank_by: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            rank_key = clean_rank_by(rank_by)
+        except ToolError as exc:
+            return {"error": str(exc)}
+        args = {
+            "pollutant": pollutant,
+            "start_date": clean(start_date),
+            "end_date": clean(end_date),
+            "weeks_before_latest": clean(weeks_before_latest),
+            "rank_by": rank_key,
+        }
+        if refusal := self._normalize(args) or self._gate("compare_districts", args):
+            return refusal
+        args["rank_by"] = args["rank_by"] or "period_average"
+        return self._run("compare_districts", args, self._compare_districts, *args.values())
+
     @staticmethod
     def _normalize(args: dict[str, Any]) -> dict[str, Any] | None:
         """Small models send numbers as strings; record what is actually used."""
@@ -204,8 +249,17 @@ class AirQualityTools:
                     args["sensor_id"] = f.sensors[0]
             elif f.intent == "single":
                 missing.append("sensor")
+        elif tool == "check_traffic":
+            # The settled sensors, or every sensor when the request was about all of them.
+            if f.sensors:
+                args["sensor_ids"] = list(f.sensors)
+            elif f.intent == "single":
+                missing.append("sensor")
+            else:
+                args["sensor_ids"] = None
         else:
-            args["sensor_ids"] = list(f.sensors) or None
+            if tool == "compare_sensors":
+                args["sensor_ids"] = list(f.sensors) or None
             if f.metric:
                 args["rank_by"] = f.metric
             elif f.ranks_sensors:
@@ -234,16 +288,18 @@ class AirQualityTools:
             if not known:
                 notes.append(f"No sensor measures {key}.")
             sensors = known
+        districts = self._sensor_districts()
         if place:
             wanted = fold(place)
-            matched = [s for s in sensors if wanted in fold(f"{s.name} {s.area or ''} {s.id}")]
+            matched = [s for s in sensors if wanted in fold(f"{s.name} {s.area or ''} {s.id} {districts.get(s.id, '')}")]
             if matched:
                 sensors = matched
             else:
                 notes.append(f"No sensor name or area matches '{place}'; listing all sensors instead.")
         for s in sensors:
             self.evidence.add_sensor(s.public())
-        return {"sensors": [s.public() for s in sensors], "notes": notes}
+        listed = [{**s.public(), **({"district": districts[s.id]} if s.id in districts else {})} for s in sensors]
+        return {"sensors": listed, "notes": notes}
 
     def _summarize(self, sensor_id, pollutant, start_date, end_date, weeks_back) -> dict[str, Any]:
         key = self._pollutant(pollutant)
@@ -257,6 +313,9 @@ class AirQualityTools:
         summary = analysis.summarize(series, key, start, end, self.limits)
         self.evidence.add_period(summary["period"]["start"], summary["period"]["end"])
         facts = analysis.summary_facts(sensor.name, summary)
+        incomplete = self._read_incomplete(source)
+        if incomplete:
+            facts.insert(0, incomplete)
         if summary["status"] == "no_data":
             facts.append(self._coverage_fact())
             self.evidence.warn(f"{sensor.name} has no {summary['pollutant']} readings in this period.")
@@ -264,7 +323,13 @@ class AirQualityTools:
             self._note_completeness(sensor, summary)
             self._chart(key, start, end, [(sensor, series)])
         self._facts(facts)
-        return {"sensor": sensor.public(), "summary": summary, "facts": facts, "pollutant_info": self._info(key)}
+        return {
+            "sensor": sensor.public(),
+            "summary": summary,
+            "facts": facts,
+            "pollutant_info": self._info(key),
+            **({"data_read_incomplete": True} if incomplete else {}),
+        }
 
     def _compare(self, pollutant, sensor_ids, start_date, end_date, weeks_back, rank_by="period_average") -> dict[str, Any]:
         key = self._pollutant(pollutant)
@@ -297,6 +362,9 @@ class AirQualityTools:
         for row in rows:
             row["sensor_name"] = names[row["sensor_id"]]
         facts = self._ranking_facts(key, period, ranking, names, summaries)
+        incomplete = self._read_incomplete(source)
+        if incomplete:
+            facts.insert(0, incomplete)
         if not rows:
             facts.append(self._coverage_fact())
         if not ranking["comparison_is_complete"]:
@@ -324,8 +392,268 @@ class AirQualityTools:
             **ranking,
             "facts": facts,
             "pollutant_info": self._info(key),
+            **({"data_read_incomplete": True} if incomplete else {}),
             **({"skipped_sensors_not_measuring_this": skipped} if skipped else {}),
         }
+
+    def _check_traffic(self, pollutant, sensor_ids, start_date, end_date, weeks_back) -> dict[str, Any]:
+        key = self._pollutant(pollutant)
+        info = self.limits["pollutants"][key]
+        if sensor_ids:
+            sensors = [self._sensor(sid) for sid in dict.fromkeys(sensor_ids)]
+            for s in sensors:
+                self._check_measures(s, key)
+        else:
+            sensors = [s for s in self._all_sensors() if not s.pollutants or key in s.pollutants]
+        start, end = self._window(start_date, end_date, weeks_back)
+        counters = self._counters()
+        nearest = {s.id: self._nearest_counter(s, counters) for s in sensors}
+        matched = [s for s in sensors if nearest[s.id]]
+        span = self._span(start, end)
+        self.evidence.add_period(analysis.fmt_time(start), analysis.fmt_time(end))
+
+        facts: list[str] = []
+        results: list[dict[str, Any]] = []
+        incomplete = None
+        if matched:
+            # One read covers the period and the 4 weeks before its end, which tell what a typical day is.
+            base_start = min(start, day_start(cet_date(end) - timedelta(days=traffic_analysis.BASELINE_DAYS - 1)))
+            rows, source = self.repo.measurements(base_start, end, {s.id for s in matched})
+            self._note_source(source)
+            counts, traffic_source = self.repo.traffic_counts(base_start, end, {nearest[s.id][0].id for s in matched})
+            self._note_source(traffic_source)
+            incomplete = self._read_incomplete(source) or self._read_incomplete(traffic_source, "traffic count")
+            chart_air, chart_traffic = [], {}
+            for s in matched:
+                counter, km = nearest[s.id]
+                baseline = analysis.series_for(rows, s.id, key)
+                baseline_counts = [(c.time, c.vehicles) for c in counts if c.counter_id == counter.id]
+                series = [(t, v) for t, v in baseline if start <= t <= end]
+                counter_series = [(t, v) for t, v in baseline_counts if start <= t <= end]
+                result = traffic_analysis.analyse(s.name, counter.name, km, series, counter_series,
+                                                  info["name"], info["unit"], span, baseline, baseline_counts)
+                result["sensor_id"] = s.id
+                results.append(result)
+                self.evidence.add_sensor(s.public())
+                if result["status"] == "ok":
+                    chart_air.append((s, series))
+                    chart_traffic[counter.id] = (counter, counter_series)
+            if chart_air:
+                if len(chart_air) > MAX_CHART_SENSORS:
+                    self.evidence.warn(
+                        f"The charts show {MAX_CHART_SENSORS} of the {len(chart_air)} sensors checked against "
+                        "traffic; the results include all of them."
+                    )
+                    chart_air = chart_air[:MAX_CHART_SENSORS]
+                    shown = {nearest[s.id][0].id for s, _ in chart_air}
+                    chart_traffic = {cid: v for cid, v in chart_traffic.items() if cid in shown}
+                self._chart(key, start, end, chart_air)
+                self._traffic_chart(start, end, list(chart_traffic.values()))
+        if len(results) == 1:
+            facts.extend(results[0]["facts"])
+        elif results:
+            span_fact = f"Each sensor's {info['name']} compared with its nearest traffic counter, {span}:"
+            facts.extend([span_fact, *(traffic_analysis.compact_fact(r, info["unit"]) for r in results)])
+        for s in sensors:
+            if not nearest[s.id]:
+                self.evidence.add_sensor(s.public())
+                facts.append(f"There is no traffic counter within {traffic_analysis.MAX_COUNTER_KM:g} km of {s.name}, "
+                             "so traffic cannot be checked there.")
+        if incomplete:
+            facts.insert(0, incomplete)
+        self._facts(facts)
+        return {
+            "period": {"start": analysis.fmt_time(start), "end": analysis.fmt_time(end)},
+            "pollutant_info": self._info(key),
+            "verdict": traffic_analysis.verdict(results),
+            # the facts above already carry each sensor's sentences; keep the numbers only
+            "results": [{k: v for k, v in r.items() if k != "facts"} for r in results],
+            "sensors_without_nearby_counter": [s.id for s in sensors if not nearest[s.id]],
+            "facts": facts,
+            **({"data_read_incomplete": True} if incomplete else {}),
+        }
+
+    def _compare_districts(self, pollutant, start_date, end_date, weeks_back, rank_by="period_average") -> dict[str, Any]:
+        key = self._pollutant(pollutant)
+        info = self.limits["pollutants"][key]
+        unit, name = info["unit"], info["name"]
+        districts = self._districts()
+        sensors = [s for s in self._all_sensors() if not s.pollutants or key in s.pollutants]
+        home = {s.id: self._district_of(s.lat, s.lon, s.area, districts) for s in sensors}
+        placed = [s for s in sensors if home[s.id]]
+        start, end = self._window(start_date, end_date, weeks_back)
+        span = self._span(start, end)
+        rows, source = self.repo.measurements(start, end, {s.id for s in placed})
+        self._note_source(source)
+
+        summaries = {}
+        chart_input = []
+        for s in placed:
+            series = analysis.series_for(rows, s.id, key)
+            summaries[s.id] = analysis.summarize(series, key, start, end, self.limits)
+            self.evidence.add_sensor(s.public())
+            if summaries[s.id]["status"] == "ok":
+                chart_input.append((Sensor(s.id, f"{home[s.id].name}: {s.name}", s.area, s.lat, s.lon), series))
+        self.evidence.add_period(analysis.fmt_time(start), analysis.fmt_time(end))
+
+        traffic = self._district_traffic(start, end, districts)
+        out_rows, weak, without_data = [], [], []
+        for d in districts:
+            members = [s for s in placed if home[s.id].id == d.id]
+            if not members:
+                continue
+            ok = [s for s in members if summaries[s.id]["status"] == "ok"]
+            without_data += [s.name for s in members if s not in ok]
+            weak += [s.name for s in ok if summaries[s.id]["completeness_percent"] < analysis.COMPARABLE_COMPLETENESS * 100]
+            if not ok:
+                continue
+            row: dict[str, Any] = {"district": d.name, "sensors": [s.name for s in ok],
+                                   "completeness_percent": min(summaries[s.id]["completeness_percent"] for s in ok)}
+            if rank_by == "highest_hourly":
+                top = max(ok, key=lambda s: summaries[s.id]["highest_hourly"]["value"])
+                row["highest_hourly"] = summaries[top.id]["highest_hourly"]
+                row["value"] = row["highest_hourly"]["value"]
+            else:
+                row["value"] = analysis.r1(sum(summaries[s.id]["period_average"] for s in ok) / len(ok))
+            if d.id in traffic:
+                row["vehicles_per_day"] = traffic[d.id]
+            out_rows.append(row)
+        out_rows.sort(key=lambda r: (-r["value"], r["district"]))
+        no_sensor = [d.name for d in districts if not any(home[s.id].id == d.id for s in placed)]
+        outside = [s.name for s in sensors if not home[s.id]]
+
+        def describe(r):
+            who = r["sensors"][0] if len(r["sensors"]) == 1 else f"average of {len(r['sensors'])} sensors: " + ", ".join(r["sensors"])
+            if rank_by == "highest_hourly":
+                return f"{r['district']} {r['value']} {unit} at {r['highest_hourly']['time']} ({who})"
+            return f"{r['district']} {r['value']} {unit} ({who}, {r['completeness_percent']}% of hours)"
+
+        measure = "the single highest hourly value" if rank_by == "highest_hourly" else "period average"
+        facts = [f"Ranking of districts by {measure}, {name}, {span}: "
+                 + "; ".join(f"{i}. {describe(r)}" for i, r in enumerate(out_rows, 1)) + "."
+                 if out_rows else f"No district has {name} readings from {span}, so no comparison is possible."]
+        if rank_by == "highest_hourly":
+            facts.append("These are single hourly readings, not averages: one short spike can put a district first.")
+        if weak or without_data:
+            facts.append("The comparison is NOT complete: " + ", ".join(weak + without_data)
+                         + " have readings for fewer than 75% of the hours, so their district's place is uncertain.")
+            self.evidence.warn("District comparison is not complete: " + ", ".join(weak + without_data) + ".")
+        elif out_rows:
+            facts.append("The comparison is complete: every sensor used has readings for at least 75% of the hours.")
+        if no_sensor:
+            facts.append(f"Districts with no air sensor measuring {name}: {', '.join(no_sensor)}. "
+                         "Nothing can be said about the air there.")
+        if outside:
+            facts.append(f"Sensors outside every district outline (not used): {', '.join(outside)}.")
+        with_traffic = [r for r in out_rows if "vehicles_per_day" in r]
+        if with_traffic:
+            facts.append("Traffic counted in the district (average vehicles per day in this period): "
+                         + "; ".join(f"{r['district']} {r['vehicles_per_day']}" for r in with_traffic) + ".")
+        for s in placed:  # limit checks, sensor by sensor
+            if summaries[s.id]["status"] == "ok":
+                facts.extend(f for f in analysis.summary_facts(s.name, summaries[s.id])[3:] if not f.startswith("Days with"))
+        incomplete = self._read_incomplete(source)
+        if incomplete:
+            facts.insert(0, incomplete)
+        if chart_input:
+            self._chart(key, start, end, chart_input)
+        self._facts(facts)
+        return {
+            "period": {"start": analysis.fmt_time(start), "end": analysis.fmt_time(end)},
+            "ranked_by": rank_by,
+            "districts": out_rows,
+            "districts_without_sensor": no_sensor,
+            "district_comparison_complete": not weak and not without_data,
+            "facts": facts,
+            "pollutant_info": self._info(key),
+            **({"data_read_incomplete": True} if incomplete else {}),
+        }
+
+    # ---- places and traffic -----------------------------------------------------
+
+    def _counters(self) -> list[TrafficCounter]:
+        counters, source = self.repo.traffic_counters()
+        self._note_source(source)
+        return counters
+
+    def _districts(self) -> list[District]:
+        districts, source = self.repo.districts()
+        self._note_source(source)
+        if not districts:
+            raise ToolError("The district dataset returned no districts.")
+        return districts
+
+    @staticmethod
+    def _nearest_counter(sensor: Sensor, counters: list[TrafficCounter]) -> tuple[TrafficCounter, float] | None:
+        if sensor.lat is None or sensor.lon is None:
+            return None
+        placed = [(c, distance_km(sensor.lat, sensor.lon, c.lat, c.lon)) for c in counters if c.lat is not None and c.lon is not None]
+        best = min(placed, key=lambda p: p[1], default=None)
+        return best if best and best[1] <= traffic_analysis.MAX_COUNTER_KM else None
+
+    @staticmethod
+    def _district_of(lat, lon, area, districts: list[District]) -> District | None:
+        """By outline when both are known; otherwise by a matching area name."""
+        if lat is not None and lon is not None:
+            for d in districts:
+                if d.shape and contains(d.shape, lat, lon):
+                    return d
+        if area:
+            return next((d for d in districts if fold(d.name) == fold(area)), None)
+        return None
+
+    def _district_traffic(self, start, end, districts: list[District]) -> dict[str, int]:
+        """Average vehicles per day per district (sum of its counters). Empty when there is no traffic data."""
+        try:
+            counters = self._counters()
+            home = {c.id: self._district_of(c.lat, c.lon, None, districts) for c in counters}
+            home = {cid: d for cid, d in home.items() if d}
+            if not home:
+                return {}
+            counts, source = self.repo.traffic_counts(start, end, set(home))
+            self._note_source(source)
+        except (DataSourceError, DatasetNotConfigured):
+            return {}
+        days = {cet_date(c.time) for c in counts}
+        totals: dict[str, float] = {}
+        for c in counts:
+            totals[home[c.counter_id].id] = totals.get(home[c.counter_id].id, 0.0) + c.vehicles
+        return {did: round(v / len(days)) for did, v in totals.items()} if days else {}
+
+    def _sensor_districts(self) -> dict[str, str]:
+        """Sensor id -> district name, for listings. Empty when the district data is unavailable."""
+        try:
+            districts, source = self.repo.districts()
+        except (DataSourceError, DatasetNotConfigured):
+            return {}
+        self._note_source(source)
+        out = {}
+        for s in self._all_sensors():
+            if d := self._district_of(s.lat, s.lon, s.area, districts):
+                out[s.id] = d.name
+        return out
+
+    @staticmethod
+    def _span(start: datetime, end: datetime) -> str:
+        days = max(1, round((end - start).total_seconds() / 86400))
+        return f"{analysis.fmt_time(start)} to {analysis.fmt_time(end)} ({days} days)"
+
+    def _traffic_chart(self, start: datetime, end: datetime, data: list[tuple[TrafficCounter, list]]) -> None:
+        hourly = end - start <= timedelta(days=HOURLY_CHART_MAX_DAYS)
+        series = []
+        for counter, counts in data:
+            if hourly:
+                points = [(t.astimezone(analysis.CET).strftime("%Y-%m-%dT%H:00"), round(v)) for t, v in counts]
+            else:
+                by_day: dict[Any, list[float]] = {}
+                for t, v in counts:
+                    by_day.setdefault(cet_date(t), []).append(v)
+                points = [(d.isoformat(), round(sum(vs)) if len(vs) >= traffic_analysis.MIN_COUNT_HOURS_PER_DAY else None)
+                          for d, vs in sorted(by_day.items())]
+            series.append(ChartSeries(name=counter.name, points=points))
+        self.evidence.charts.append(ChartSpec(
+            title="Traffic - " + ("vehicles per hour" if hourly else "vehicles per day"),
+            unit="vehicles", granularity="hour" if hourly else "day", series=series))
 
     def _ranking_facts(self, key, period, ranking, names, summaries) -> list[str]:
         unit = self.limits["pollutants"][key]["unit"]
@@ -384,6 +712,19 @@ class AirQualityTools:
             self.evidence.warn(f"Data could not be retrieved: {exc}")
             return {"error": f"Data could not be retrieved: {exc}"}
 
+    @staticmethod
+    def _read_incomplete(source, what: str = "measurement") -> str | None:
+        """Said first in the facts when the Connector read stopped early: every figure below it
+        (averages, days over the limit, completeness) may then be off and must be presented that way."""
+        if not source.truncated:
+            return None
+        total = source.total_available or "more"
+        return (
+            f"WARNING: only {source.records} of {total} records of the {what} data could be read, "
+            "so the figures below may be incomplete or wrong. Tell the user this before anything else and "
+            "do not present counts of days over a limit as certain."
+        )
+
     def _facts(self, facts: list[str]) -> None:
         for f in facts:
             if f not in self.evidence.key_facts:
@@ -435,7 +776,7 @@ class AirQualityTools:
 
         def parse(value: str, label: str) -> datetime:
             try:
-                return datetime.strptime(str(value).strip()[:10], "%Y-%m-%d").replace(tzinfo=UTC)
+                return day_start(datetime.strptime(str(value).strip()[:10], "%Y-%m-%d").date())
             except ValueError:
                 raise ToolError(f"{label} must be a date like 2026-11-20, got '{value}'.") from None
 
@@ -507,4 +848,5 @@ class AirQualityTools:
 
 
 def _end_of_day(t: datetime) -> datetime:
-    return datetime.combine(t.date(), time(23, 59, 59), UTC)
+    """The last second of the CET day that `t` falls on."""
+    return day_end(cet_date(t))

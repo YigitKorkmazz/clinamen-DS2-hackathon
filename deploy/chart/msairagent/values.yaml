@@ -1,6 +1,12 @@
 # values
 # Environment variables for the agent container (set at deployment time).
 # Never commit real tokens or API keys here: the hackathon repository is public.
+#
+# Model: Azure OpenAI is the default below. Alternatives, either another hosted API ...
+#   LLM_PROVIDER: "anthropic", LLM_MODEL: <model>, ANTHROPIC_API_KEY: <key>
+# ... or an Ollama server the cluster can reach (NOT the localhost of a laptop):
+#   LLM_PROVIDER: "ollama", LLM_MODEL: <model>, OLLAMA_BASE_URL: "http://<reachable-host>:11434/v1"
+# With neither set up the agent still starts, and /api/health says what is missing.
 image:
   name: msairagent
   tag: "0.1.0"
@@ -21,3 +27,5 @@ msairagentcomponent1:
     DS2_AIR_MEASUREMENTS_URL: ""
     DS2_AIR_MEASUREMENTS_TOKEN: ""
     MEASUREMENTS_TIME_FILTER: "true"
+    FETCH_WORKERS: "3"
+    RATE_LIMIT_PER_MINUTE: "30"

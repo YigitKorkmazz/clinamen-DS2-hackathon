@@ -57,9 +57,12 @@ def follow_ups(frame: Frame, scope: DataScope | None, evidence: Evidence) -> lis
     if span and scope.first and scope.last and scope.first <= span[0] <= span[1] <= scope.last:
         if frame.intent == "compare":
             message = comparison(pollutant, metric, previous)
-        else:
+        elif frame.sensors:
             message = f"Summarize {pollutant} for sensors {', '.join(frame.sensors)} {period_text(previous)}."
-        add("Look at the previous period", message)
+        else:  # e.g. a traffic check across all sensors: there is no sensor to name
+            message = ""
+        if message:
+            add("Look at the previous period", message)
 
     if frame.intent == "compare":
         other_metric = "highest_hourly" if metric == "period_average" else "period_average"

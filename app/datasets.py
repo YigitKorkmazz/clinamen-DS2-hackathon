@@ -23,7 +23,7 @@ class Dataset:
     key: str
     catalog_id: str  # id as listed in the Global Catalogue (per the brief)
     title: str
-    used_by_agent: bool = False  # first version only uses the air-quality pair
+    used_by_agent: bool = False  # air quality, plus traffic and districts for check_traffic / compare_districts
 
 
 DATASETS: dict[str, Dataset] = {
@@ -32,10 +32,10 @@ DATASETS: dict[str, Dataset] = {
         Dataset("air_sensors", "moms-air-quality-sensors", "Air quality sensors", True),
         # The catalogue id is spelled this way in the brief; check on the day.
         Dataset("air_measurements", "moms-air-qualkity-measurements", "Air quality measurements", True),
-        Dataset("traffic_counters", "moms-traffic-counters", "Traffic counters"),
-        Dataset("traffic_counts", "moms-traffic-count", "Traffic counts"),
+        Dataset("traffic_counters", "moms-traffic-counters", "Traffic counters", True),
+        Dataset("traffic_counts", "moms-traffic-count", "Traffic counts", True),
         Dataset("settlements", "moms-settlements", "Settlements"),
-        Dataset("city_districts", "moms-city-districts", "City districts"),
+        Dataset("city_districts", "moms-city-districts", "City districts", True),
         Dataset("streets", "moms-streets", "Streets"),
         Dataset("bike_stations", "bike-hire-docking-stations", "Bike-hire docking stations"),
     ]
