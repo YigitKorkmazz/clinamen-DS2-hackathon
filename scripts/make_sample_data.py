@@ -37,6 +37,27 @@ GAP_DAYS = {15, 16}  # sensor 5405 reports nothing on these days
 # highest of all sensors in the last week, while its weekly average stays the lowest.
 SPIKES = {(5404, datetime(2026, 11, 19, 19, tzinfo=CET)): 96.0, (5404, datetime(2026, 11, 19, 20, tzinfo=CET)): 88.0}
 
+# Invented traffic counters near the sensors (none within 1 km of Bakovci, on purpose).
+# Their hourly counts follow the same rush-hour shape the air data uses, but traffic is
+# ordinary during the inversion episode: the "was it the traffic?" answer for those days is no.
+COUNTERS = [
+    # id, name, lat, lon, vehicles per day
+    (901, "Sample counter A - Lendavska ulica (centre)", 46.6610, 16.1680, 12000),
+    (902, "Sample counter B - main road east", 46.6712, 16.1890, 16000),
+    (903, "Sample counter C - Rakičan road", 46.6500, 16.1925, 5000),
+    (904, "Sample counter D - Krog bypass", 46.6400, 16.1300, 3000),
+]
+
+# Invented district outlines (rectangles, lon/lat). "Park" has no air sensor and no counter.
+DISTRICTS = [
+    (1, "Center", (16.155, 46.655, 16.180, 46.668)),
+    (2, "Park", (16.150, 46.668, 16.180, 46.680)),
+    (3, "Černelavci", (16.180, 46.665, 16.205, 46.680)),
+    (4, "Rakičan", (16.180, 46.640, 16.210, 46.655)),
+    (5, "Krog", (16.115, 46.632, 16.142, 46.648)),
+    (6, "Bakovci", (16.142, 46.625, 16.165, 46.640)),
+]
+
 
 def traffic_shape(hour: int) -> float:
     return math.exp(-((hour - 8) ** 2) / 4) + 0.9 * math.exp(-((hour - 17) ** 2) / 5)
@@ -84,10 +105,32 @@ def main() -> None:
                 record["pm10"] = SPIKES[(sid, t)]
             measurements.append(record)
 
+    traffic_rng = random.Random(7)  # separate stream: the air data above stays exactly the same
+    shape_sum = sum(traffic_shape(h) for h in range(24))
+    counters = [{"entity_id": cid, "name": name, "latitude": lat, "longitude": lon} for cid, name, lat, lon, _ in COUNTERS]
+    counts = []
+    day_factor = [traffic_rng.uniform(0.95, 1.05) for _ in range(DAYS)]
+    for hour_index in range(DAYS * 24):
+        t = START + timedelta(hours=hour_index)
+        for cid, _, _, _, per_day in COUNTERS:
+            share = 0.25 / 24 + 0.75 * traffic_shape(t.hour) / shape_sum
+            vehicles = per_day * day_factor[hour_index // 24] * share * traffic_rng.uniform(0.92, 1.08)
+            counts.append({"time": t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "entity_id": cid,
+                           "vehicle_count": round(vehicles)})
+    districts = [
+        {"id": did, "name": name, "geometry": {"type": "Polygon", "coordinates": [[
+            [w, s_], [e, s_], [e, n], [w, n], [w, s_]]]}}
+        for did, name, (w, s_, e, n) in DISTRICTS
+    ]
+
     OUT.mkdir(exist_ok=True)
+    (OUT / "traffic_counters.json").write_text(json.dumps({"_note": NOTE, "items": counters}, ensure_ascii=False, indent=1))
+    (OUT / "traffic_counts.json").write_text(json.dumps({"_note": NOTE, "items": counts}, separators=(",", ":")))
+    (OUT / "city_districts.json").write_text(json.dumps({"_note": NOTE, "items": districts}, ensure_ascii=False, indent=1))
     (OUT / "air_sensors.json").write_text(json.dumps({"_note": NOTE, "items": sensors}, ensure_ascii=False, indent=1))
     (OUT / "air_measurements.json").write_text(json.dumps({"_note": NOTE, "items": measurements}, separators=(",", ":")))
-    print(f"Wrote {len(sensors)} sensors and {len(measurements)} measurement rows to {OUT}")
+    print(f"Wrote {len(sensors)} sensors, {len(measurements)} measurement rows, {len(counters)} traffic counters, "
+          f"{len(counts)} traffic count rows and {len(districts)} districts to {OUT}")
 
 
 if __name__ == "__main__":

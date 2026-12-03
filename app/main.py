@@ -154,7 +154,7 @@ def health(probe: bool = False) -> dict:
     if probe:
         body["data"] = probe_data(app.state.repo)
         body["model"] = probe_model(s, app.state.model_error)
-        if not body["model"]["ok"] or not all(d["ok"] for d in body["data"].values()):
+        if not body["model"]["ok"] or not all(d["ok"] or d.get("optional") for d in body["data"].values()):
             body["status"] = "degraded"
     return body
 

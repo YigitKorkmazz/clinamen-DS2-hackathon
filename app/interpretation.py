@@ -85,6 +85,10 @@ reply = answers the pending clarification. If uncertain, choose new, so old choi
 For an explicit 'Other' reply the backend forces reply. Otherwise a full new question replaces the pending one.
 intent: inventory = list/explain available sensors; compare = compare/rank sensors; single = one sensor.
 Set intent=null for a short reply/follow-up that does not change it.
+A question about city districts or neighbourhoods ('Which district has the worst air?') is intent=compare.
+'Was it the traffic?' / 'Is traffic to blame?' right after an answer is relation=follow_up with intent=null
+(evidence.relation = a verbatim quote such as 'Was it the traffic'); a new traffic question naming a place is
+intent=single with that sensor.
 ranks_sensors=true for highest/lowest/best/worst questions. 'Highest PM10' alone does NOT specify metric.
 metric=period_average ONLY for an explicit average/mean; highest_hourly ONLY for an explicit single/hourly
 maximum or peak. A daily maximum, median or other unsupported measure sets unsupported_metric=true and metric=null.

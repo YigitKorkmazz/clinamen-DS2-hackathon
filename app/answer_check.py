@@ -212,6 +212,34 @@ def _exceedances_now(results: list[Any]) -> set[int]:
     return counts
 
 
+# ---- traffic: an answer may not claim a cause that the verdict does not support --------------------
+# Second layer only: the verdict label decides, these small word lists (English, Slovenian, Greek,
+# Romanian; accent-folded) only recognise a sentence that links traffic to a cause without a negation.
+TRAFFIC_WORDS = ("traffic", "vehicle", "promet", "vozil", "trafic", "traffik", "κυκλοφορ", "οχημ", "autoturism")
+CAUSE_WORDS = ("caus", "explain", "due to", "because", "responsib", "blame", "result of", "behind", "reason",
+               "vzrok", "zaradi", "razlog", "kriv", "cauz", "din cauza", "explic", "vinovat", "λογω", "αιτι", "ευθυν", "εξηγ")
+NEGATIONS = (" not ", "n't", " no ", "never", "neither", "rather than", "cannot", " ne ", " ni ", "nikakor", " nu ",
+             "δεν", "οχι", "ουτε", "nici", "fara")
+
+
+def _traffic_verdicts(results: list[Any]) -> set[str]:
+    return {r["verdict"]["overall"] for r in results
+            if isinstance(r, dict) and isinstance(r.get("verdict"), dict) and "overall" in r["verdict"]}
+
+
+def unsupported_cause_claims(answer: str, verdicts: set[str]) -> list[str]:
+    """Sentences that blame traffic although the verdict does not say traffic explains it."""
+    if not verdicts or verdicts == {"traffic_may_have_contributed"}:
+        return []
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", answer):
+        f = " " + fold(sentence) + " "
+        if any(w in f for w in TRAFFIC_WORDS) and any(w in f for w in CAUSE_WORDS) and not any(n in f for n in NEGATIONS):
+            out.append(sentence.strip())
+    return out
+
+
+
 def requested_pollutants(question: str) -> set[str]:
     q = fold(question)
     return {key for key, pattern in POLLUTANT_PATTERNS.items() if re.search(pattern, q)}
@@ -253,7 +281,7 @@ def check_answer(
     folded = fold(answer)
 
     # 0. a tool call written as text instead of made
-    if re.search(r'"(name|parameters|arguments)"\s*:', answer) or re.search(r"\b(compare_sensors|summarize_air_quality|find_sensors)\b", answer):
+    if re.search(r'"(name|parameters|arguments)"\s*:', answer) or re.search(r"\b(compare_sensors|summarize_air_quality|find_sensors|check_traffic|compare_districts)\b", answer):
         problems.append("You wrote a tool call as text. Call the tool instead, then answer in plain words.")
 
     # 1. numbers must come from the data or the question
@@ -286,8 +314,10 @@ def check_answer(
     # 2a. a request to compare sensors needs the comparison tool
     if wants_comparison is None:
         wants_comparison = asks_sensor_comparison(question)
-    if wants_comparison and not any(c.get("tool") == "compare_sensors" for c in tool_calls):
-        if not any(c.get("tool") == "compare_sensors" for c in _earlier_calls(messages)):
+    # check_traffic reads several sensors itself, so a traffic follow-up to a comparison needs no extra comparison
+    comparing = ("compare_sensors", "compare_districts", "check_traffic")
+    if wants_comparison and not any(c.get("tool") in comparing for c in tool_calls):
+        if not any(c.get("tool") in comparing for c in _earlier_calls(messages)):
             problems.append(
                 "The user wants sensors compared. Call compare_sensors (it compares all sensors when sensor_ids is"
                 " omitted); do not answer from a single sensor."
@@ -382,6 +412,14 @@ def check_answer(
         problems.append(
             "The facts say the limit in force now was exceeded ("
             + ", ".join(str(c) for c in sorted(counts)) + " days/hours). Say how many, and do not call the air quality good."
+        )
+
+    # 3f. traffic: no cause may be claimed unless the verdict says traffic may have contributed
+    verdicts = _traffic_verdicts(g.current_results)
+    for claim in unsupported_cause_claims(answer, verdicts)[:1]:
+        problems.append(
+            f"The traffic check does not show that traffic caused the pollution (verdict: {', '.join(sorted(verdicts))}). "
+            f"Do not say or imply it did ('{claim[:80]}'). Report the verdict and the numbers."
         )
 
     # 4. the PM2.5 daily limit of 25 is a 2030 limit

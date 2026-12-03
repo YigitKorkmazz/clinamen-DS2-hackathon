@@ -82,12 +82,14 @@ INVENTORY = re.compile(
     r"|^\s*(?:list|show)\s+(?:me\s+)?(?:all\s+)?(?:the\s+)?(?:air\s+quality\s+)?sensors\b"
 )
 COMPARE = re.compile(
-    r"\b(?:compar\w*|rank\w*|which\s+(?:sensor|sensors|place|station|area|location)|where|across|all\s+(?:the\s+)?sensors"
+    r"\b(?:compar\w*|rank\w*|which\s+(?:sensor|sensors|place|station|area|location|district|neighbou?rhood)|where|across"
+    r"|districts|all\s+(?:the\s+)?sensors"
     r"|each\s+sensor|every\s+sensor)\b"
 )
 FOLLOW_UP = re.compile(
     r"^\s*(?:and|what\s+about|how\s+about|same|also|then|ok|okay)\b"
     r"|\b(?:same|before\s+that|after\s+that|instead|that\s+week|that\s+period|those)\b"
+    r"|\b(?:was|is)\s+(?:it|that)\s+(?:\w+\s+)?(?:the\s+)?traffic\b"
 )
 NEW_REQUEST_START = re.compile(
     r"^\s*(?:which|what|where|when|how|is|was|are|were|compare|show|list|give|tell|can|could|do|does|did|summari[sz]e)\b"
@@ -648,7 +650,7 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
     done.free_text = {}
     for call in tool_args:
         args = call.get("args", {})
-        if call.get("tool") not in ("compare_sensors", "summarize_air_quality"):
+        if call.get("tool") not in ("compare_sensors", "summarize_air_quality", "check_traffic", "compare_districts"):
             continue
         if not done.period:
             if "weeks_before_latest" in args:

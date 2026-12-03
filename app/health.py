@@ -15,17 +15,20 @@ from app.repository import AirQualityRepository
 
 TIMEOUT = 5.0
 AGENT_DATASETS = ("air_sensors", "air_measurements")
+# Needed only for the traffic and district questions: reported, but the agent works without them.
+OPTIONAL_DATASETS = ("traffic_counters", "traffic_counts", "city_districts")
 
 
 def probe_data(repo: AirQualityRepository) -> dict:
     """One-record request to each dataset the agent uses."""
     out = {}
-    for key in AGENT_DATASETS:
+    for key in AGENT_DATASETS + OPTIONAL_DATASETS:
+        optional = {"optional": True} if key in OPTIONAL_DATASETS else {}
         try:
             result = repo.client.fetch(key, all_pages=False, page_size=1, use_cache=False)
-            out[key] = {"ok": True, "total_available": result.source.total_available, "origin": result.source.origin}
+            out[key] = {"ok": True, "total_available": result.source.total_available, "origin": result.source.origin, **optional}
         except (DataSourceError, DatasetNotConfigured) as exc:
-            out[key] = {"ok": False, "error": str(exc)}
+            out[key] = {"ok": False, "error": str(exc), **optional}
     return out
 
 

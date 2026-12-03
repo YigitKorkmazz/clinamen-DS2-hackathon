@@ -15,6 +15,7 @@ from typing import Any
 
 from app.config import Settings
 from app.connector import ConnectorClient, FetchResult
+from app.geo import Shape, parse_shape
 from app.provenance import SourceRecord
 from app.timeutil import cet_date, day_end, day_start
 
@@ -35,6 +36,15 @@ POLLUTANT_ALIASES = {
     "o3": ("o3", "O3"),
     "pm1": ("pm1", "PM1"),
 }
+
+# Traffic counters, traffic counts and districts (shapes guessed; adjust after profiling).
+COUNTER_ID_KEYS = ("entity_id", "counter_id", "id", "counterId", "station_id", "stationId")
+COUNTER_NAME_KEYS = ("name", "title", "label", "description", "street")
+COUNT_COUNTER_KEYS = ("entity_id", "counter_id", "counterId", "station_id", "stationId", "sensor_id", "id")
+COUNT_VALUE_KEYS = ("vehicle_count", "vehicles", "count", "total", "volume", "traffic", "num_vehicles", "value")
+DISTRICT_ID_KEYS = ("id", "district_id", "districtId", "code", "entity_id")
+DISTRICT_NAME_KEYS = ("name", "title", "label", "district", "district_name", "naziv", "ime")
+GEOMETRY_KEYS = ("geometry", "geom", "the_geom", "shape", "wkt", "polygon", "boundary")
 
 
 def first(record: dict[str, Any], keys: tuple[str, ...]) -> Any:
@@ -118,6 +128,78 @@ def normalize_sensor(raw: dict[str, Any]) -> Sensor | None:
     )
 
 
+@dataclass
+class TrafficCounter:
+    id: str
+    name: str
+    lat: float | None
+    lon: float | None
+
+    def public(self) -> dict[str, Any]:
+        return {"id": self.id, "name": self.name, "lat": self.lat, "lon": self.lon}
+
+
+@dataclass
+class TrafficCount:
+    time: datetime
+    counter_id: str
+    vehicles: float
+
+
+@dataclass
+class District:
+    id: str
+    name: str
+    shape: Shape | None
+
+
+def _point(raw: dict[str, Any]) -> tuple[float | None, float | None]:
+    """lat/lon from plain fields, or from a GeoJSON Point geometry ([lon, lat])."""
+    lat, lon = to_float(first(raw, LAT_KEYS)), to_float(first(raw, LON_KEYS))
+    geom = first(raw, ("geometry", "location", "position"))
+    if (lat is None or lon is None) and isinstance(geom, dict) and geom.get("type") == "Point":
+        coords = geom.get("coordinates") or []
+        if len(coords) >= 2:
+            lon, lat = to_float(coords[0]), to_float(coords[1])
+    return lat, lon
+
+
+def _properties(raw: dict[str, Any]) -> dict[str, Any]:
+    """A GeoJSON Feature keeps its fields under "properties"."""
+    props = raw.get("properties")
+    return {**props, **{k: v for k, v in raw.items() if k != "properties"}} if isinstance(props, dict) else raw
+
+
+def normalize_counter(raw: dict[str, Any]) -> TrafficCounter | None:
+    raw = _properties(raw)
+    cid = first(raw, COUNTER_ID_KEYS)
+    if cid is None:
+        return None
+    lat, lon = _point(raw)
+    return TrafficCounter(id=str(cid), name=str(first(raw, COUNTER_NAME_KEYS) or f"Counter {cid}"), lat=lat, lon=lon)
+
+
+def normalize_count(raw: dict[str, Any]) -> TrafficCount | None:
+    t = parse_time(first(raw, TIME_KEYS))
+    cid = first(raw, COUNT_COUNTER_KEYS)
+    vehicles = to_float(first(raw, COUNT_VALUE_KEYS))
+    if t is None or cid is None or vehicles is None or vehicles < 0:
+        return None
+    return TrafficCount(time=t, counter_id=str(cid), vehicles=vehicles)
+
+
+def normalize_district(raw: dict[str, Any]) -> District | None:
+    shape = parse_shape(raw) if raw.get("type") == "Feature" else None
+    raw = _properties(raw)
+    name = first(raw, DISTRICT_NAME_KEYS)
+    if name is None:
+        return None
+    if shape is None:
+        shape = parse_shape(first(raw, GEOMETRY_KEYS))
+    did = first(raw, DISTRICT_ID_KEYS)
+    return District(id=str(did if did is not None else name), name=str(name), shape=shape)
+
+
 def normalize_measurement(raw: dict[str, Any]) -> Measurement | None:
     t = parse_time(first(raw, TIME_KEYS))
     sid = first(raw, MEASUREMENT_SENSOR_KEYS)
@@ -132,6 +214,8 @@ class AirQualityRepository:
         self.client = client
         self.settings = settings
         self._sensors: tuple[list[Sensor], SourceRecord] | None = None
+        self._counters: tuple[list[TrafficCounter], SourceRecord] | None = None
+        self._districts: tuple[list[District], SourceRecord] | None = None
         # first/latest timestamp of the measurements: asked by every request, changes slowly
         self._range: tuple[float, tuple[datetime | None, datetime | None, SourceRecord | None]] | None = None
         self._lock = threading.Lock()
@@ -143,6 +227,35 @@ class AirQualityRepository:
             sensors = [s for s in (normalize_sensor(r) for r in result.items) if s]
             self._sensors = (sensors, result.source)
         return self._sensors
+
+    def traffic_counters(self) -> tuple[list[TrafficCounter], SourceRecord]:
+        """Counter locations rarely change: load once per process."""
+        if self._counters is None:
+            result = self.client.fetch("traffic_counters")
+            self._counters = ([c for c in (normalize_counter(r) for r in result.items) if c], result.source)
+        return self._counters
+
+    def districts(self) -> tuple[list[District], SourceRecord]:
+        if self._districts is None:
+            result = self.client.fetch("city_districts")
+            self._districts = ([d for d in (normalize_district(r) for r in result.items) if d], result.source)
+        return self._districts
+
+    def traffic_counts(
+        self, start: datetime, end: datetime, counter_ids: set[str] | None = None
+    ) -> tuple[list[TrafficCount], SourceRecord]:
+        """Vehicle counts in [start, end]. Rows for the same counter and hour (lanes, directions,
+        15-minute intervals) are summed into one hourly count."""
+        params = {"fromTime": iso(start), "toTime": iso(end)} if self.settings.measurements_time_filter else {}
+        result = self.client.fetch("traffic_counts", params)
+        hourly: dict[tuple[str, datetime], float] = {}
+        for raw in result.items:
+            c = normalize_count(raw)
+            if c and start <= c.time <= end and (not counter_ids or c.counter_id in counter_ids):
+                key = (c.counter_id, c.time.replace(minute=0, second=0, microsecond=0))
+                hourly[key] = hourly.get(key, 0.0) + c.vehicles
+        rows = [TrafficCount(time=t, counter_id=cid, vehicles=v) for (cid, t), v in sorted(hourly.items(), key=lambda kv: kv[0][1])]
+        return rows, result.source
 
     def measurements(
         self, start: datetime, end: datetime, sensor_ids: set[str] | None = None
