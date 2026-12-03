@@ -126,7 +126,7 @@ def health() -> dict:
         "status": "ok",
         "data_mode": s.data_mode,
         "llm_provider": s.llm_provider,
-        "llm_model": s.llm_model if s.llm_provider != "test" else "test",
+        "llm_model": s.model_name,
         "configured_datasets": configured_keys(s),
         "enable_multilingual": s.enable_multilingual,
     }
@@ -134,7 +134,7 @@ def health() -> dict:
 
 def _meta(**extra) -> dict:
     s = app.state.settings
-    return {"data_mode": s.data_mode, "llm_provider": s.llm_provider, "llm_model": s.llm_model, **extra}
+    return {"data_mode": s.data_mode, "llm_provider": s.llm_provider, "llm_model": s.model_name, **extra}
 
 
 def _session(session_id: str) -> Session:

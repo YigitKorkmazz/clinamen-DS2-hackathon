@@ -21,7 +21,7 @@ from pydantic_ai.usage import UsageLimits
 
 from app.clarify import ISO_DATE, DataScope, Frame, Intent, Metric, Pending, Period, match_sensors
 from app.localization import Language, metric_note
-from app.answer_check import requested_pollutants
+from app.answer_check import asks_sensor_comparison, asks_sensor_ranking, requested_pollutants
 
 Pollutant = Literal["pm10", "pm25", "no2", "o3", "pm1"]
 
@@ -100,7 +100,8 @@ For every populated period, metric, pollutants or sensors field, evidence must c
 (period, metric, pollutant, sensor) with a verbatim supporting quote from THIS message.
 follow_up also needs an evidence.relation quote showing continuation. Do not invent supporting quotes.
 Examples: 'Which sensor had the highest PM10?' -> compare, ranks_sensors=true, pollutants=[pm10], period=null,
-metric=null. 'Peki NO2?' / 'Kaj pa NO2?' -> follow_up, pollutants=[no2], other fields empty.
+metric=null. 'Where was the air worst in the most recent week?' -> compare, ranks_sensors=true,
+period latest_week, pollutants=[], metric=null: 'where' asks which sensor/place, so it is never intent=single. 'Peki NO2?' / 'Kaj pa NO2?' -> follow_up, pollutants=[no2], other fields empty.
 'povprečje'/'Durchschnitt'/'moyenne'/'media'/'ortalama' explicitly mean period_average.
 
 Example output object for message 'Which sensor had the highest PM10?':
@@ -323,4 +324,10 @@ def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | 
     if value.unsupported_metric:
         frame.metric, frame.ranks_sensors = None, True
         frame.clarification_note = metric_note(frame.language)
+    if relation == "new" and frame.intent != "inventory" and not frame.sensors and asks_sensor_comparison(text):
+        # 'Where was the air worst?' ranks all sensors. A small model may call it a one-sensor question,
+        # which would ask "which sensor?" instead of the ranking measure. This only ever adds a
+        # required detail (metric, for a superlative); it never fills one.
+        frame.intent = "compare"
+        frame.ranks_sensors = frame.ranks_sensors or asks_sensor_ranking(text)
     return frame, relation

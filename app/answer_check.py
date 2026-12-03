@@ -226,13 +226,28 @@ def used_pollutants(tool_calls: list[dict[str, Any]]) -> set[str]:
     return used
 
 
+def asks_sensor_comparison(question: str) -> bool:
+    """'Which sensor had the highest...', 'Where was the air worst...': a ranking across sensors."""
+    q = fold(question)
+    return any(w in q for w in COMPARE_WORDS) and any(w in q for w in SCOPE_WORDS)
+
+
+def asks_sensor_ranking(question: str) -> bool:
+    """A comparison with a superlative ('highest', 'worst'): it needs a ranking measure. Plain 'compare' does not."""
+    q = fold(question)
+    return asks_sensor_comparison(question) and any(w in q for w in COMPARE_WORDS if w != "compar")
+
+
 def check_answer(
     answer: str,
     question: str,
     messages: list[ModelMessage],
     tool_calls: list[dict[str, Any]],
     extra_text: str = "",
+    wants_comparison: bool | None = None,
 ) -> list[str]:
+    """wants_comparison: the backend's settled intent. When given it replaces the keyword check, so
+    this check can never demand a tool that the tool gate refuses for the same request."""
     problems: list[str] = []
     g = Grounding(messages, extra_text)
     folded = fold(answer)
@@ -269,8 +284,8 @@ def check_answer(
         )
 
     # 2a. a request to compare sensors needs the comparison tool
-    q = fold(question)
-    wants_comparison = any(w in q for w in COMPARE_WORDS) and any(w in q for w in SCOPE_WORDS)
+    if wants_comparison is None:
+        wants_comparison = asks_sensor_comparison(question)
     if wants_comparison and not any(c.get("tool") == "compare_sensors" for c in tool_calls):
         if not any(c.get("tool") == "compare_sensors" for c in _earlier_calls(messages)):
             problems.append(

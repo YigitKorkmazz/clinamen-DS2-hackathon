@@ -167,7 +167,8 @@ def validate_answer(ctx: RunContext[AgentDeps], output: str | Clarification) -> 
     else:
         question = ctx.prompt if isinstance(ctx.prompt, str) else ""
     evidence = tools.evidence
-    problems = check_answer(output, question, ctx.messages, evidence.tool_calls, ctx.deps.sensor_context)
+    problems = check_answer(output, question, ctx.messages, evidence.tool_calls, ctx.deps.sensor_context,
+                            wants_comparison=None if frame is None else frame.intent == "compare")
     if problems:
         evidence.answer_checks.extend(p for p in problems if p not in evidence.answer_checks)
         raise ModelRetry("Rewrite your answer. Problems found:\n- " + "\n- ".join(problems))
@@ -237,6 +238,21 @@ def build_model(settings: Settings) -> tuple[Model, ModelSettings]:
 
         # Reads ANTHROPIC_API_KEY. No temperature: current Claude models reject sampling params.
         return AnthropicModel(settings.llm_model), ModelSettings(max_tokens=settings.llm_max_tokens)
+    if settings.llm_provider == "azure":
+        from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
+        from pydantic_ai.providers.azure import AzureProvider
+
+        version = settings.azure_openai_api_version
+        if settings.azure_openai_use_responses and version[:4].isdigit() and version < "2025-03-01":
+            # Azure answers every request with 400 otherwise; fail at startup with the fix instead.
+            raise ValueError(f"AZURE_OPENAI_API_VERSION={version} does not support the Responses API. "
+                             "Use 2025-03-01-preview or later, or set AZURE_OPENAI_USE_RESPONSES=false.")
+        provider = AzureProvider(api_version=version)
+        model_class = OpenAIResponsesModel if settings.azure_openai_use_responses else OpenAIChatModel
+        # Reasoning models reject temperature. max_tokens includes reasoning tokens, so keep effort low:
+        # the model only picks tools and phrases code-computed facts.
+        return model_class(settings.model_name, provider=provider), ModelSettings(
+            max_tokens=settings.llm_max_tokens, openai_reasoning_effort=settings.azure_openai_reasoning_effort)
     if settings.llm_provider == "ollama":
         from pydantic_ai.models.ollama import OllamaModel
         from pydantic_ai.providers.ollama import OllamaProvider

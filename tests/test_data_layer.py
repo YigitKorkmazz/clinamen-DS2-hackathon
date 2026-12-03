@@ -211,3 +211,20 @@ def test_dates_in_the_question_cannot_be_replaced_by_the_default_week(sample_set
                         question="Compare PM10 between 2026-11-14 and 2026-11-18")
     assert "start_date=2026-11-14" in t.compare_sensors("pm10")["error"]
     assert t.compare_sensors("pm10", start_date="2026-11-14", end_date="2026-11-18")["period"]["days"] == 5
+
+
+def test_azure_model_uses_the_deployment_and_rejects_an_old_api_version(monkeypatch):
+    import pytest
+    from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
+    from app.agent import build_model
+
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.openai.azure.com/")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "test-key")
+    base = dict(_env_file=None, llm_provider="azure", azure_openai_deployment="gpt-5.4")
+    model, model_settings = build_model(Settings(**base, azure_openai_api_version="2025-04-01-preview"))
+    assert isinstance(model, OpenAIResponsesModel) and model.model_name == "gpt-5.4"
+    assert "temperature" not in model_settings
+    model, _ = build_model(Settings(**base, azure_openai_api_version="2024-12-01-preview", azure_openai_use_responses=False))
+    assert isinstance(model, OpenAIChatModel)
+    with pytest.raises(ValueError, match="Responses API"):
+        build_model(Settings(**base, azure_openai_api_version="2024-12-01-preview"))

@@ -250,6 +250,34 @@ def test_relative_period_dates_are_calculated_by_python():
     assert frame.metric == "highest_hourly"
 
 
+
+@pytest.mark.parametrize("intent", [None, "single"])
+def test_where_was_the_air_worst_ranks_sensors_instead_of_asking_for_one(intent):
+    # llama3.1:8b returned intent=single for this suggested question, so the app asked "Which sensor?".
+    text = "Where was the air worst in the most recent week?"
+    frame, _ = resolve_interpretation(Interpretation(language="en", intent=intent, ranks_sensors=False,
+        period={"kind": "latest_week"}, evidence={"period": "the most recent week"}), text, None)
+    assert (frame.intent, frame.ranks_sensors) == ("compare", True)
+    assert frame.missing() == ["pollutant", "metric"]
+
+
+
+def test_plain_comparison_is_compare_without_asking_for_a_ranking_measure():
+    text = "Compare NO2 across all sensors between 2026-11-08 and 2026-11-14"
+    frame, _ = resolve_interpretation(Interpretation(language="en", intent="single", ranks_sensors=False,
+        pollutants=["no2"], period={"kind": "date_range", "start": "2026-11-08", "end": "2026-11-14"},
+        evidence={"pollutant": "NO2", "period": "between 2026-11-08 and 2026-11-14"}), text, None)
+    assert (frame.intent, frame.ranks_sensors) == ("compare", False)
+    assert frame.missing() == []
+
+def test_ranking_override_never_applies_to_a_follow_up_or_named_sensor():
+    previous = Frame(question="PM10 at the centre", intent="single", sensors=["5401"], pollutants=["pm10"],
+                     period=Period(weeks_back=0))
+    text = "And where was it worst the week before?"
+    frame, _ = resolve_interpretation(Interpretation(language="en", relation="follow_up",
+        period={"kind": "previous_period"}, evidence={"period": "the week before", "relation": "And"}), text, None, previous)
+    assert frame.intent == "single" and frame.sensors == ["5401"]
+
 @pytest.mark.parametrize(("previous", "expected"), [
     (Period(start=date(2026, 11, 1), end=date(2026, 11, 20)), Period(start=date(2026, 10, 12), end=date(2026, 10, 31))),
     (Period(start=date(2026, 11, 10), end=date(2026, 11, 10)), Period(start=date(2026, 11, 9), end=date(2026, 11, 9))),

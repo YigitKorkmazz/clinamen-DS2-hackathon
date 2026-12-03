@@ -26,12 +26,28 @@ class Settings(BaseSettings):
     # code path as the real Connector; "connector" calls the real endpoints.
     data_mode: Literal["sample", "connector"] = "sample"
 
-    # LLM: "ollama" for local development, "anthropic" for the demo and the
+    # LLM: "ollama" for local development, "anthropic" or "azure" for the demo and the
     # deployed agent, "test" for offline tests (no model at all).
-    llm_provider: Literal["ollama", "anthropic", "test"] = "ollama"
+    llm_provider: Literal["ollama", "anthropic", "azure", "test"] = "ollama"
     llm_model: str = "llama3.1:8b"
     ollama_base_url: str = "http://localhost:11434/v1"
     llm_max_tokens: int = 4000
+
+    # Azure OpenAI. The key and endpoint stay in the environment (AZURE_OPENAI_API_KEY,
+    # AZURE_OPENAI_ENDPOINT); they are read by the provider and never stored here.
+    azure_openai_deployment: str = ""
+    azure_openai_api_version: str = "2025-04-01-preview"
+    azure_openai_use_responses: bool = True
+    azure_openai_reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] = "low"
+
+    @property
+    def model_name(self) -> str:
+        """The model the app actually calls (for Azure: the deployment)."""
+        if self.llm_provider == "test":
+            return "test"
+        if self.llm_provider == "azure":
+            return self.azure_openai_deployment or self.llm_model
+        return self.llm_model
     enable_multilingual: bool = False  # experimental; the supported hackathon demo is English
 
     # Data access. The hackathon guide sends the token as-is ("Authorization: <token>");
