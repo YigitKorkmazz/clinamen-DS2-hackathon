@@ -48,6 +48,9 @@ How to work:
 - If the settled details mark the period as ASSUMED, say so in one short sentence (for example
   "You did not give a period, so I used the most recent 7 days with data").
 - If a fact starts with WARNING (the data could only be read in part), tell the user that first.
+- After such a partial read the limit results are not in the facts but in "limit_verdicts" fields. Phrase them
+  yourself. While certain is false, never state a limit result as settled, whether a limit was exceeded or not:
+  say in the same sentence that this is only what the records that were read show.
 - If a tool returns an error, fix the arguments and try again, or explain the problem.
 
 Missing details (never guess them):
