@@ -183,7 +183,7 @@ def test_the_overview_and_the_analysis_tools_keep_to_their_own_requests():
     result = tools.air_overview(pollutants=["o3"])  # the model's narrowing is not the user's choice
     assert [b["pollutant"] for b in result["pollutants"]] == ["PM10", "PM2.5"]
     limit = result["pollutants"][0]["limit"]
-    assert {"sensors_above_count", "sensors_judged_and_not_above", "sensors_with_nothing_to_judge"} <= set(limit)
+    assert {"sensors_above_count", "sensors_checked_and_not_above", "sensors_with_too_few_readings_to_check"} <= set(limit)
     narrow = Frame(question="q", intent="single", period=Period(weeks_back=0))
     assert "error" in AirQualityTools(repo, settings, Evidence(), frame=narrow, scope=scope).air_overview()
 
@@ -205,6 +205,37 @@ def test_a_request_that_hangs_is_stopped_and_the_open_question_stays(api, monkey
     stopped = c.post("/api/chat", json=reply)
     assert stopped.status_code == 504 and "too long" in stopped.json()["detail"]
     assert c.post("/api/chat", json=reply).status_code == 504  # not 409: the question is still open
+
+
+def filtered():
+    """What the model adapters return when a provider's safety filter blocks the prompt."""
+    return ModelResponse(parts=[], finish_reason="content_filter")
+
+
+@pytest.mark.parametrize("blocked_at", ["interpretation", "analysis"])
+@pytest.mark.parametrize("route", ["/api/chat", "/api/chat/stream"])
+def test_a_message_the_content_filter_blocks_is_declined_politely(api, blocked_at, route):
+    c, outputs, _ = api
+    question = "Which sensor had the highest PM10 average?"
+    outputs[question] = {"language": "en", "intent": "compare", "ranks_sensors": True, "pollutants": ["pm10"],
+                         "metric": "period_average", "evidence": {"pollutant": "PM10", "metric": "average"}}
+    scripted, calls = c.app.state.model.function, []
+
+    def model(messages, info):
+        analysing = bool(info.function_tools)
+        if blocked_at == "interpretation" or analysing:
+            calls.append(analysing)
+            return filtered()
+        return scripted(messages, info)
+
+    c.app.state.model = FunctionModel(model)
+    response = c.post(route, json={"message": question})
+    assert response.status_code == 200, response.text
+    body = response.json() if route == "/api/chat" else json.loads(response.text.splitlines()[-1])["data"]
+    assert body["type"] == "answer" and "safety filter blocked" in body["answer"]
+    assert body["meta"]["declined"] and body["evidence"] is None and body["follow_ups"]
+    assert calls == [blocked_at == "analysis"]  # the blocked message is not sent again
+    assert not main.app.state.sessions[body["session_id"]].messages
 
 
 def test_hosted_model_calls_have_a_time_limit(monkeypatch):

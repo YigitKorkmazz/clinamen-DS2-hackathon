@@ -174,6 +174,23 @@ _UI = {
                      "tr": "Havaya genel bakış"},
     "describe_data": {"en": "Describing the data", "sl": "Opisujem podatke", "hu": "Az adatok leírása", "de": "Daten werden beschrieben",
                       "it": "Descrizione dei dati", "fr": "Description des données", "tr": "Veriler açıklanıyor"},
+    "declined": {
+        "en": "The language model's safety filter blocked that message, so I can't answer it. Please put it another way, "
+              "or ask me about the air, traffic, places or datasets in Murska Sobota.",
+        "sl": "Varnostni filter jezikovnega modela je to sporočilo blokiral, zato nanj ne morem odgovoriti. Vprašajte "
+              "drugače ali me vprašajte o zraku, prometu, krajih ali podatkovnih zbirkah v Murski Soboti.",
+        "hu": "A nyelvi modell biztonsági szűrője blokkolta ezt az üzenetet, ezért nem tudok rá válaszolni. Kérjük, "
+              "fogalmazza meg másképp, vagy kérdezzen a muraszombati levegőről, forgalomról, helyekről vagy adatkészletekről.",
+        "de": "Der Sicherheitsfilter des Sprachmodells hat diese Nachricht blockiert, deshalb kann ich sie nicht "
+              "beantworten. Bitte formulieren Sie sie anders oder fragen Sie mich nach Luft, Verkehr, Orten oder "
+              "Datensätzen in Murska Sobota.",
+        "it": "Il filtro di sicurezza del modello linguistico ha bloccato questo messaggio, quindi non posso "
+              "rispondere. Lo riformuli, per favore, oppure mi chieda dell'aria, del traffico, dei luoghi o dei dati "
+              "di Murska Sobota.",
+        "fr": "Le filtre de sécurité du modèle de langue a bloqué ce message, je ne peux donc pas y répondre. Veuillez "
+              "le reformuler, ou interrogez-moi sur l'air, la circulation, les lieux ou les données de Murska Sobota.",
+        "tr": "Dil modelinin güvenlik filtresi bu mesajı engelledi, bu yüzden yanıtlayamıyorum. Lütfen farklı bir "
+              "şekilde sorun ya da Murska Sobota'daki hava, trafik, yerler veya veri kümeleri hakkında soru sorun."},
     "timed_out": {"en": "That took too long, so I stopped. Please try again.",
                   "sl": "To je trajalo predolgo, zato sem prekinil. Poskusite znova.",
                   "hu": "Ez túl sokáig tartott, ezért leállítottam. Kérjük, próbálja újra.",
@@ -362,6 +379,12 @@ _UI_EL_RO = {
     "preparing": ("Προετοιμασία απάντησης", "Pregătesc răspunsul"),
     "air_overview": ("Γενική εικόνα του αέρα", "Privire de ansamblu asupra aerului"),
     "describe_data": ("Περιγραφή των δεδομένων", "Descriu datele"),
+    "declined": ("Το φίλτρο ασφαλείας του γλωσσικού μοντέλου μπλόκαρε αυτό το μήνυμα, οπότε δεν μπορώ να απαντήσω. "
+                 "Διατυπώστε το διαφορετικά ή ρωτήστε με για τον αέρα, την κυκλοφορία, τα μέρη ή τα σύνολα δεδομένων "
+                 "στη Murska Sobota.",
+                 "Filtrul de siguranță al modelului lingvistic a blocat acest mesaj, așa că nu pot răspunde. "
+                 "Reformulați-l, vă rog, sau întrebați-mă despre aer, trafic, locuri sau seturile de date din "
+                 "Murska Sobota."),
     "timed_out": ("Πήρε πολύ χρόνο και διέκοψα. Δοκιμάστε ξανά.",
                   "A durat prea mult, așa că am oprit. Încercați din nou."),
     "not_understood": ("Δεν ήταν δυνατό να κατανοηθεί αξιόπιστα το ερώτημα. Διατυπώστε το διαφορετικά.",

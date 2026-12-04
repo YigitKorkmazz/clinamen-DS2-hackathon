@@ -20,7 +20,8 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
-from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded
+from pydantic_ai.exceptions import (AgentRunError, ContentFilterError, ModelAPIError, UnexpectedModelBehavior,
+                                    UsageLimitExceeded)
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.usage import UsageLimits
 
@@ -221,6 +222,22 @@ def _ask_again(session_id: str, session: Session, pending: Pending, note: str) -
     return _ask(session_id, session, clarification, pending.frame)
 
 
+def _declined(session_id: str, language: str) -> dict:
+    """The provider's safety filter blocked the request: a polite refusal instead of an error. The message is not
+    retried, reworded or kept in the chat history, and the refusal is a fixed notice because no model can be asked
+    to word it from the blocked text."""
+    return {
+        "session_id": session_id,
+        "type": "answer",
+        "answer": ui_text(language, "declined"),
+        "evidence": None,
+        "settled": None,
+        "follow_ups": [{"label": q, "message": q} for q in suggestions(language)],
+        "language": language,
+        "meta": _meta(declined=True),
+    }
+
+
 def _scope() -> DataScope | None:
     try:
         return DataScope.load(app.state.repo)
@@ -391,6 +408,10 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
     except UnsupportedLanguage as exc:
         session.pending = consumed
         raise HTTPException(422, detail=str(exc)) from None
+    except ContentFilterError:  # before UnexpectedModelBehavior, its base class
+        session.pending = consumed
+        log.warning("request blocked by the model provider's content filter during interpretation")
+        return _declined(session_id, expected)
     except ModelAPIError as exc:
         session.pending = consumed
         log.warning("model unavailable during request interpretation: %s", type(exc).__name__)
@@ -453,7 +474,11 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
             usage_limits=UsageLimits(request_limit=10),
         )
     except (UsageLimitExceeded, UnexpectedModelBehavior) as exc:
-        log.warning("agent gave up: %s", exc)
+        blocked = isinstance(exc, ContentFilterError)
+        log.warning("agent gave up: %s", "blocked by the content filter" if blocked else exc)
+        if blocked and not evidence.key_facts:  # with computed facts, those are shown below instead
+            session.pending = session.pending or consumed
+            return _declined(session_id, language)
         if not tools.analysis_ran:
             # The model could not phrase a valid question: the backend asks the missing detail itself.
             try:
