@@ -88,6 +88,15 @@ For an explicit 'Other' reply the backend forces reply. Otherwise a full new que
 chat = a greeting, thanks, small talk, or a question about you or what you can do, with no air-quality request
 in it ('hi', 'thanks!', 'who are you?', 'what can you do?'). For chat leave every other field empty.
 intent: inventory = list/explain available sensors; compare = compare/rank sensors; single = one sensor.
+Three more intents:
+quality = whether the data or the sensors can be trusted: faulty or missing readings, gaps, sensors that stopped
+reporting ('Which sensors have data problems?', 'Can I trust the data from last week?').
+traffic = traffic itself (how busy, vehicle counts, busiest hours) with no question about air pollution
+('How busy was the traffic last week?'). Whether traffic explains or caused pollution is NOT intent=traffic.
+places = districts, settlements, streets or bike-hire stations themselves: which exist, what is where
+('Which bike stations are in Murska Sobota?', 'Which settlement is Cvetna ulica in?'). A question about air in a
+place is not intent=places, and which district has the worst air stays intent=compare.
+A follow-up that turns to another of these kinds sets the new intent.
 Set intent=null for a short reply/follow-up that does not change it.
 A question about city districts or neighbourhoods ('Which district has the worst air?') is intent=compare.
 'Was it the traffic?' / 'Is traffic to blame?' right after an answer is relation=follow_up with intent=null
@@ -126,6 +135,9 @@ For 'Quel capteur a mesuré le PM10 le plus élevé ?' language="fr".
 For 'En yüksek PM10 hangi sensörde?' language="tr".
 For 'Ποιος αισθητήρας είχε το υψηλότερο PM10;' language="el".
 For 'Care senzor a avut cel mai mare PM10?' language="ro".
+For 'Kateri senzorji so imeli težave s podatki?' language="sl", intent="quality".
+For 'Koliko prometa je bilo prejšnji teden?' language="sl", intent="traffic".
+For 'Katere postaje za izposojo koles so v Murski Soboti?' language="sl", intent="places".
 For 'Primerjaj povprečje PM10 v zadnjem tednu s podatki.':
 {"language":"sl","relation":"new","intent":"compare","ranks_sensors":false,
  "pollutants":["pm10"],"metric":"period_average","period":{"kind":"latest_week"},
@@ -383,6 +395,8 @@ def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | 
         known = {s.id for s in scope.sensors} if scope else set()
         quoted = match_sensors(value.evidence.get("sensor", text), scope.sensors) if scope else []
         frame.sensors = [sid for sid in value.sensors if sid in known and (not quoted or sid in quoted)]
+    if value.all_sensors and frame.intent == "single" and not frame.sensors:
+        frame.intent = "compare"  # 'at all sensors' leaves no single sensor to ask about
     if value.period:
         p = value.period
         if p.kind == "date_range":
@@ -400,7 +414,7 @@ def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | 
     if value.unsupported_metric:
         frame.metric, frame.ranks_sensors = None, True
         frame.clarification_note = metric_note(frame.language)
-    if relation == "new" and frame.intent != "inventory" and not frame.sensors and asks_sensor_comparison(text):
+    if relation == "new" and frame.intent in ("single", "compare") and not frame.sensors and asks_sensor_comparison(text):
         # 'Where was the air worst?' ranks all sensors. A small model may call it a one-sensor question,
         # which would ask "which sensor?" instead of the ranking measure. This only ever adds a
         # required detail (metric, for a superlative); it never fills one.

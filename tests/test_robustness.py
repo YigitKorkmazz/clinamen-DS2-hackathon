@@ -131,11 +131,12 @@ def test_probe_checks_the_datasets_and_the_model(monkeypatch, tmp_path):
 
 
 def test_probe_reports_an_unconfigured_dataset(monkeypatch, tmp_path):
-    monkeypatch.setenv("DS2_AIR_SENSORS_URL", "")
+    monkeypatch.setenv("DS2_AIR_MEASUREMENTS_URL", "")
     with start(monkeypatch, tmp_path, DATA_MODE="connector") as c:
         body = c.get("/api/health", params={"probe": "true"}).json()
-        assert body["status"] == "degraded" and not body["data"]["air_sensors"]["ok"]
-        assert "DS2_AIR_SENSORS_URL" in body["data"]["air_sensors"]["error"]
+        assert body["status"] == "degraded" and not body["data"]["air_measurements"]["ok"]
+        assert "DS2_AIR_MEASUREMENTS_URL" in body["data"]["air_measurements"]["error"]
+        assert "air_sensors" not in body["data"]  # optional: without it the sensor list is derived
 
 
 def fake_get(responses):

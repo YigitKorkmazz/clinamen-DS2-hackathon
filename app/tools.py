@@ -16,49 +16,31 @@ import re
 from datetime import datetime, timedelta
 from typing import Any
 
-from app import analysis, traffic_analysis
+from app import analysis, quality, traffic_analysis
 from app.config import Settings
 from app.connector import DataSourceError
 from app.datasets import DatasetNotConfigured
 from app import evidence_text
 from app.clarify import SLOT_NAMES, DataScope, Frame
+from app.context_tools import ContextTools
 from app.geo import contains, distance_km
 from app.provenance import ChartSeries, ChartSpec, Evidence
 from app.repository import AirQualityRepository, District, Sensor, TrafficCounter, fold, normalize_pollutant
 from app.timeutil import cet_date, day_end, day_start
+from app.tool_args import ToolError, clean, clean_ids
 
 HOURLY_CHART_MAX_DAYS = 2
 MAX_CHART_SENSORS = 8  # presentation only: comparisons always include every sensor
+MAX_MODEL_ROWS = 10  # longer rankings reach the model as the leading rows plus the last one
+LEADING_ROWS = 5
+MIN_RANKED_PERCENT = 25  # derived sensor lists: below this share of hours a sensor is named, not ranked
 MAX_WEEKS_BACK = 52
-NULL_STRINGS = {"", "null", "none", "undefined", "nan", "n/a"}
 HOURLY_PEAK_CHART_MAX_DAYS = 14
 RANK_BY_ALIASES = {
     "period_average": "period_average", "average": "period_average", "mean": "period_average", "avg": "period_average",
     "highest_hourly": "highest_hourly", "highest": "highest_hourly", "peak": "highest_hourly", "max": "highest_hourly",
     "maximum": "highest_hourly", "highest_single": "highest_hourly", "single": "highest_hourly",
 }
-
-
-class ToolError(Exception):
-    pass
-
-
-def clean(value):
-    """Small models often send "null" or "" for optional arguments."""
-    if isinstance(value, str) and value.strip().lower() in NULL_STRINGS:
-        return None
-    return value
-
-
-def clean_ids(value) -> list[str] | None:
-    value = clean(value)
-    if value is None:
-        return None
-    if isinstance(value, str):  # "5401, 5402", "['5401', '5402']", '["5401"]' ...
-        value = re.findall(r"[^\s\[\]'\",;]+", value)
-    ids = [str(v).strip().strip("[]'\" ") for v in value if clean(v) is not None]
-    ids = [i for i in ids if i and i.lower() not in ("all", "*", "every", "any")]  # "all" = omit the list
-    return ids or None
 
 
 def clean_int(value) -> int | None:
@@ -85,7 +67,7 @@ def clean_rank_by(value) -> str | None:
 UNCERTAIN_LIMIT = "Uncertain, only from the records that were read: "
 
 
-class AirQualityTools:
+class AirQualityTools(ContextTools):
     def __init__(
         self,
         repo: AirQualityRepository,
@@ -302,14 +284,17 @@ class AirQualityTools:
             else:
                 notes.append(f"No sensor name or area matches '{place}'; listing all sensors instead.")
         for s in sensors:
-            self.evidence.add_sensor(s.public())
+            self._add_sensor(s)
+        if self.repo.sensors_are_derived:
+            notes.append("This list is derived from the measurements: the data has no sensor names or coordinates. "
+                         "An area marked unconfirmed comes from the organisers' materials, not from the data.")
         listed = [{**s.public(), **({"district": districts[s.id]} if s.id in districts else {})} for s in sensors]
-        return {"sensors": listed, "notes": notes}
+        return {"sensors": listed, "sensors_listed": len(listed), "notes": notes}
 
     def _summarize(self, sensor_id, pollutant, start_date, end_date, weeks_back) -> dict[str, Any]:
         key = self._pollutant(pollutant)
         sensor = self._sensor(sensor_id)
-        self.evidence.add_sensor(sensor.public())
+        self._add_sensor(sensor)
         self._check_measures(sensor, key)
         start, end = self._window(start_date, end_date, weeks_back)
         rows, source = self.repo.measurements(start, end, {sensor.id})
@@ -318,6 +303,11 @@ class AirQualityTools:
         summary = analysis.summarize(series, key, start, end, self.limits)
         self.evidence.add_period(summary["period"]["start"], summary["period"]["end"])
         facts = analysis.summary_facts(sensor.name, summary)
+        faults = self._removed_faults(rows, [sensor], start, end)
+        facts += self._fault_facts(faults)
+        silent = sensor.last_reading if sensor.last_reading and sensor.last_reading < start else None
+        if silent:
+            facts.append(f"{sensor.name} has not reported since {cet_date(silent).isoformat()}.")
         incomplete = self._read_incomplete(source)
         if incomplete:
             facts.insert(0, incomplete)
@@ -337,6 +327,7 @@ class AirQualityTools:
             "summary": summary,
             "facts": facts,
             "pollutant_info": self._info(key),
+            **({"faulty_readings": faults, "fault_meanings": quality.MEANINGS} if faults else {}),
             **({"data_read_incomplete": True} if incomplete else {}),
         }
 
@@ -351,6 +342,9 @@ class AirQualityTools:
         if len(sensors) < 2:
             raise ToolError(f"Need at least two sensors that measure {key} to compare.")
         start, end = self._window(start_date, end_date, weeks_back)
+        # "all sensors": one that stopped reporting before the period is named, not ranked
+        silent = [] if sensor_ids else [s for s in sensors if s.last_reading and s.last_reading < start]
+        sensors = [s for s in sensors if s not in silent]
         rows, source = self.repo.measurements(start, end, {s.id for s in sensors})
         self._note_source(source)
 
@@ -359,10 +353,23 @@ class AirQualityTools:
             series = analysis.series_for(rows, s.id, key)
             summary = analysis.summarize(series, key, start, end, self.limits)
             if summary["status"] == "ok":
-                self._note_completeness(s, summary)
+                # with a long derived list, the one summary warning below names them all
+                if not (len(sensors) > MAX_MODEL_ROWS and getattr(self.repo, "sensors_are_derived", False)):
+                    self._note_completeness(s, summary)
                 chart_input.append((s, series))
             summaries.append((s.id, summary))
-            self.evidence.add_sensor(s.public())
+            self._add_sensor(s)
+        if not summaries:
+            raise ToolError("No sensor reported in this period.")
+        thin: list[tuple[str, int]] = []
+        if not sensor_ids and getattr(self.repo, "sensors_are_derived", False):
+            few = {sid for sid, s in summaries if s["status"] != "ok" or s["completeness_percent"] < MIN_RANKED_PERCENT}
+            if len(summaries) - len(few) >= 2:
+                thin = [(s.name, next(m.get("completeness_percent", 0) for sid, m in summaries if sid == s.id))
+                        for s in sensors if s.id in few]
+                summaries = [(sid, m) for sid, m in summaries if sid not in few]
+                chart_input = [(s, series) for s, series in chart_input if s.id not in few]
+        faults = self._removed_faults(rows, sensors, start, end)
         period = summaries[0][1]["period"]
         self.evidence.add_period(period["start"], period["end"])
         ranking = analysis.rank(summaries, rank_by)
@@ -389,8 +396,20 @@ class AirQualityTools:
             # a ranking by single hourly values is only visible on an hourly chart
             hourly = rank_by == "highest_hourly" and end - start <= timedelta(days=HOURLY_PEAK_CHART_MAX_DAYS)
             self._chart(key, start, end, chart_input, force_hourly=hourly)
-        shown, facts = self._limit_facts(facts, [s for _, s in summaries], bool(incomplete))
+        too_thin = [{"sensor_name": name, "completeness_percent": pct} for name, pct in thin]
+        if too_thin:
+            facts.append(f"Not ranked, readings in fewer than {MIN_RANKED_PERCENT}% of the hours: "
+                         + ", ".join(f"{r['sensor_name']} ({r['completeness_percent']}%)" for r in too_thin) + ".")
+        not_reporting = [{"sensor_name": s.name, "last_reading": cet_date(s.last_reading).isoformat()} for s in silent]
+        if not_reporting:
+            facts.append("Not ranked, because they stopped reporting before this period: "
+                         + ", ".join(f"{r['sensor_name']} (last reading {r['last_reading']})" for r in not_reporting) + ".")
+        shown, facts = self._limit_facts([*facts, *self._fault_facts(faults)], [s for _, s in summaries], bool(incomplete))
         self._facts(shown)
+        extra: dict[str, Any] = {}
+        if len(rows) > MAX_MODEL_ROWS and not incomplete:
+            facts, extra = self._compact_ranking(key, period, ranking, rows)
+            facts += [f for f in self.evidence.key_facts if f.startswith("Not ranked")]
         if incomplete:
             for key_name, _ in analysis.RANK_KEYS.values():
                 if key_name in ranking:
@@ -402,9 +421,54 @@ class AirQualityTools:
             **ranking,
             "facts": facts,
             "pollutant_info": self._info(key),
+            **extra,
+            **({"sensors_not_reporting": not_reporting} if not_reporting else {}),
+            **({"sensors_not_ranked_too_little_data": too_thin} if too_thin else {}),
+            **({"faulty_readings": faults, "fault_meanings": quality.MEANINGS} if faults and not extra else {}),
             **({"data_read_incomplete": True} if incomplete else {}),
             **({"skipped_sensors_not_measuring_this": skipped} if skipped else {}),
         }
+
+    def _compact_ranking(self, key, period, ranking, rows) -> tuple[list[str], dict[str, Any]]:
+        """Many sensors: cut the ranking in place to its leading rows and the last one, and summarise the limit
+        checks across all of them. The user still gets every row's facts; the model gets this."""
+        info = self.limits["pollutants"][key]
+        across: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            for c in row.get("limit_checks", []):
+                entry = across.setdefault(c["rule"], {"rule": c["rule"], "in_force": c["in_force"], "limit": c["limit"],
+                                                     "sensors_above": [], "sensors_not_above": 0})
+                above = c.get("days_above", c.get("hours_above", 0))
+                if above:
+                    unit = "hours_above" if "hours_above" in c else "days_above"
+                    entry["sensors_above"].append({"sensor_name": row["sensor_name"], unit: above})
+                else:
+                    entry["sensors_not_above"] += 1
+        kept = [*rows[:LEADING_ROWS], rows[-1]]
+        for key_name, _ in analysis.RANK_KEYS.values():
+            if key_name in ranking:
+                ranking[key_name] = [{**row, "rank": rows.index(row) + 1,
+                                      "limit_checks": [{k: v for k, v in c.items() if k != "dates_above"}
+                                                       for c in row.get("limit_checks", [])]} for row in kept]
+        peak = ranking["ranked_by"] == "highest_hourly"
+        value = (lambda r: r["highest_hourly"]["value"]) if peak else (lambda r: r["period_average"])
+        measure = "the single highest hourly value" if peak else "period average"
+        span = f"{period['start']} to {period['end']} ({period['days']} days)"
+        facts = [f"Ranking of {len(rows)} sensors by {measure}, {info['name']}, {span}. Leading: "
+                 + "; ".join(f"{i}. {r['sensor_name']} {value(r)} {info['unit']}" for i, r in enumerate(rows[:LEADING_ROWS], 1))
+                 + f". Last: {len(rows)}. {rows[-1]['sensor_name']} {value(rows[-1])} {info['unit']}."]
+        for entry in across.values():
+            if entry["in_force"] == "now" and entry["sensors_above"]:
+                above = "; ".join(f"{r['sensor_name']} on {r[unit]} {unit.removesuffix('_above')}"
+                                  for r in entry["sensors_above"] for unit in ("days_above", "hours_above") if unit in r)
+                facts.append(f"{entry['rule']}: exceeded at {above}.")
+        if not ranking["comparison_is_complete"]:
+            weak = ranking["sensors_with_low_completeness"] + ranking["sensors_without_data"]
+            names = {r["sensor_id"]: r["sensor_name"] for r in rows}
+            facts.append("The comparison is NOT complete: " + ", ".join(names.get(sid, f"Sensor {sid}") for sid in weak)
+                         + " have readings for fewer than 75% of the hours, so their place in the ranking is uncertain.")
+        return facts, {"sensors_ranked": len(rows), "rows_shown": "leading rows and the last one",
+                       "limit_checks_across_all_sensors": list(across.values())}
 
     def _check_traffic(self, pollutant, sensor_ids, start_date, end_date, weeks_back) -> dict[str, Any]:
         key = self._pollutant(pollutant)
@@ -416,6 +480,8 @@ class AirQualityTools:
         else:
             sensors = [s for s in self._all_sensors() if not s.pollutants or key in s.pollutants]
         start, end = self._window(start_date, end_date, weeks_back)
+        if not self.repo.has("traffic_counters"):
+            return self._check_traffic_network(key, sensors, start, end)
         counters = self._counters()
         nearest = {s.id: self._nearest_counter(s, counters) for s in sensors}
         matched = [s for s in sensors if nearest[s.id]]
@@ -486,6 +552,9 @@ class AirQualityTools:
         unit, name = info["unit"], info["name"]
         districts = self._districts()
         sensors = [s for s in self._all_sensors() if not s.pollutants or key in s.pollutants]
+        if all(s.lat is None or s.lon is None for s in sensors) and not any(
+                self._district_of(None, None, s.area, districts) for s in sensors):
+            return self._districts_without_positions(key, districts, sensors)
         home = {s.id: self._district_of(s.lat, s.lon, s.area, districts) for s in sensors}
         placed = [s for s in sensors if home[s.id]]
         start, end = self._window(start_date, end_date, weeks_back)
@@ -635,6 +704,9 @@ class AirQualityTools:
     def _sensor_districts(self) -> dict[str, str]:
         """Sensor id -> district name, for listings. Empty when the district data is unavailable."""
         try:
+            sensors = self._all_sensors()
+            if all(s.lat is None and self.repo.sensors_are_derived for s in sensors):
+                return {}  # nothing to place: do not fetch the outlines
             districts, source = self.repo.districts()
         except (DataSourceError, DatasetNotConfigured):
             return {}
@@ -809,7 +881,7 @@ class AirQualityTools:
                 f"it measures {', '.join(sensor.pollutants)}. Tell the user; do not answer with another pollutant."
             )
 
-    def _window(self, start_date, end_date, weeks_back) -> tuple[datetime, datetime]:
+    def _window(self, start_date, end_date, weeks_back, series: str = "air_measurements") -> tuple[datetime, datetime]:
         """Resolve the period. weeks_before_latest counts whole 7-day weeks back
         from the newest reading, so the model never does date arithmetic."""
 
@@ -835,7 +907,8 @@ class AirQualityTools:
             weeks = weeks or 0
             if not 0 <= weeks <= MAX_WEEKS_BACK:
                 raise ToolError(f"weeks_before_latest must be between 0 and {MAX_WEEKS_BACK}.")
-            start, end, source = self.repo.default_window()
+            start, end, source = (self.repo.default_window() if series == "air_measurements"
+                                  else self.repo.default_window(series))
             if source:
                 self._note_source(source)
             shift = timedelta(days=7 * weeks)

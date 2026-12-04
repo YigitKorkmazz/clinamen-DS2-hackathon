@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import ROOT, get_settings  # noqa: E402
 from app.connector import ConnectorClient, DataSourceError, extract_items  # noqa: E402
 from app.datasets import DATASETS, configured_keys  # noqa: E402
+from app.health import OUTLINE_PROBE_ID  # noqa: E402
 from app.sample_transport import SampleTransport  # noqa: E402
 
 SAMPLE_ROWS = 3
@@ -31,8 +32,11 @@ def type_name(v) -> str:
 
 
 def profile(client: ConnectorClient, key: str) -> dict:
-    result = client.fetch(key, all_pages=False, page_size=PAGE_SIZE, use_cache=False)
-    body = result.first_body
+    if key == "geo":  # one outline per ?id=; without it the endpoint answers null
+        body, source = client.fetch_object(key, {"id": OUTLINE_PROBE_ID})
+    else:
+        result = client.fetch(key, all_pages=False, page_size=PAGE_SIZE, use_cache=False)
+        body, source = result.first_body, result.source
     items, total, paginated = extract_items(body)
     fields: dict[str, Counter] = {}
     for row in items:
@@ -41,7 +45,7 @@ def profile(client: ConnectorClient, key: str) -> dict:
     return {
         "dataset": key,
         "catalog_id": DATASETS[key].catalog_id,
-        "endpoint": result.source.endpoint,
+        "endpoint": source.endpoint,
         "top_level": list(body.keys()) if isinstance(body, dict) else f"list[{len(body)}]",
         "paginated": paginated,
         "total": total,

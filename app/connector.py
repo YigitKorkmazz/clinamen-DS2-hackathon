@@ -24,6 +24,7 @@ from app.provenance import SourceRecord
 
 LIST_KEYS = ("items", "data", "results", "records", "features", "rows")
 PAGING_KEYS = ("page", "pageSize", "total")
+MAX_PAGE_SIZE = 1000  # the live Connector answers HTTP 500 above this instead of capping
 
 
 class DataSourceError(RuntimeError):
@@ -85,7 +86,7 @@ class ConnectorClient:
     ) -> FetchResult:
         url, token = endpoint_for(key, self.settings)
         params = {k: v for k, v in (params or {}).items() if v is not None}
-        size = page_size or self.settings.page_size
+        size = max(1, min(page_size or self.settings.page_size, MAX_PAGE_SIZE))
         limit = (max_pages or self.settings.max_pages) if all_pages else 1
         cache_on = self.use_cache if use_cache is None else use_cache
 
@@ -99,6 +100,19 @@ class ConnectorClient:
         if cache_on:
             self._write_cache(cache_file, payload)
         return self._result(key, url, params, payload, origin=self.origin_label)
+
+    def fetch_object(self, key: str, params: dict[str, Any]) -> tuple[Any, SourceRecord]:
+        """One request without paging, for endpoints that return a single object (outlines by ?id=)."""
+        url, token = endpoint_for(key, self.settings)
+        cache_file = self._cache_path(key, url, params, 0, 0, 0)
+        if self.use_cache and (cached := self._read_cache(cache_file)) is not None:
+            return cached["first_body"], self._result(key, url, params, cached, origin="cache").source
+        body = self._get(key, url, token, params)
+        payload = {"fetched_at": datetime.now(UTC).isoformat(), "items": [body] if body else [], "total": None,
+                   "pages": 1, "truncated": False, "first_body": body}
+        if self.use_cache and body:
+            self._write_cache(cache_file, payload)
+        return body, self._result(key, url, params, payload, origin=self.origin_label).source
 
     # ---- internals ----------------------------------------------------------
 

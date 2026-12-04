@@ -84,6 +84,19 @@ def _in_ring(lon: float, lat: float, ring: Ring) -> bool:
     return inside
 
 
+def area_km2(shape: Shape) -> float:
+    """Planar area (outer rings minus holes); accurate enough at the scale of one town."""
+
+    def ring_area(ring: Ring) -> float:
+        if len(ring) < 3:
+            return 0.0
+        scale = math.cos(math.radians(sum(lat for _, lat in ring) / len(ring)))
+        points = [(math.radians(lon) * EARTH_KM * scale, math.radians(lat) * EARTH_KM) for lon, lat in ring]
+        return abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1]))) / 2
+
+    return sum(ring_area(rings[0]) - sum(map(ring_area, rings[1:])) for rings in shape if rings)
+
+
 def contains(shape: Shape, lat: float, lon: float) -> bool:
     for rings in shape:
         if rings and _in_ring(lon, lat, rings[0]) and not any(_in_ring(lon, lat, h) for h in rings[1:]):

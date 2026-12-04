@@ -17,6 +17,14 @@ This is a preparation checklist, not a claim that real Connector data or the DS2
 
 If real endpoints are unavailable, keep rehearsing with clearly labelled sample data and leave these checks open. Do not claim a real-data integration has passed.
 
+## Notes for the live Murska Sobota data
+
+- There is no air-sensor or traffic-counter list. Configure `DS2_AIR_MEASUREMENTS`, `DS2_TRAFFIC_COUNTS`, `DS2_CITY_DISTRICTS`, `DS2_SETTLEMENTS`, `DS2_STREETS`, `DS2_BIKE_STATIONS` and `DS2_GEO` (`_URL` and `_TOKEN` each). Step 1 and the `air_sensors` part of step 2 below do not apply.
+- Sensors have no names or coordinates, so there is no sensor map. Place names shown for a few sensors are unconfirmed; say so if they appear on screen.
+- Traffic counts end on 2 November 2026. Ask traffic questions about weeks before that, or show how the agent says the data is missing.
+- Questions that show the live data well: `Which sensors have data problems?`, `Compare PM10 averages across all sensors in the latest week.`, then `Was it the traffic?`, `How busy was the traffic from 2026-10-26 to 2026-11-01?`, `Which bike stations are in Murska Sobota?`, `In which settlement is Cvetna ulica?`, and one question in Slovenian, Greek or Romanian.
+- Traffic can be part of the story, but only as the check reports it: whether readings moved together, never a cause. Adjust the 3:20 line of the plan accordingly.
+
 ## Recording plan (at most four minutes)
 
 | Time | Show | Explain |

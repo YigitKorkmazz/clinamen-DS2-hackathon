@@ -4,6 +4,7 @@
 """
 
 import logging
+import threading
 import uuid
 import asyncio
 import json
@@ -11,6 +12,7 @@ import hashlib
 from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -31,6 +33,7 @@ from app.clarify import (
     Period,
     ReplyProblem,
     apply_option,
+    NO_DETAILS,
     backend_question,
     period_problem,
     for_follow_up,
@@ -45,6 +48,7 @@ from app.datasets import DatasetNotConfigured, configured_keys
 from app.provenance import Evidence
 from app.repository import AirQualityRepository
 from app.sample_transport import SampleTransport
+from app.timeutil import cet_date
 from app.tools import AirQualityTools
 from app.interpretation import UnsupportedLanguage, interpret_request
 from app.localization import LANGUAGES, Language, ReplyText, language_or_default, period_note, reply_note, ui_text
@@ -95,6 +99,15 @@ class ResetRequest(BaseModel):
     session_id: str
 
 
+def warm_up(repo: AirQualityRepository) -> None:
+    """Read the sensor list and the data's time range once at start-up. On the live data this takes
+    several requests, which the first question would otherwise wait for."""
+    try:
+        DataScope.load(repo)
+    except Exception as exc:  # noqa: BLE001 - the first question tries again and reports the problem
+        log.warning("data not loaded at start-up: %s", type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -117,6 +130,8 @@ async def lifespan(app: FastAPI):
         log.error("language model not available: %s", app.state.model_error)
     app.state.limiter = RateLimiter(settings.rate_limit_per_minute)
     app.state.sessions: dict[str, Session] = {}
+    if settings.data_mode == "connector":
+        threading.Thread(target=warm_up, args=(app.state.repo,), daemon=True).start()
     yield
     client.close()
 
@@ -211,6 +226,18 @@ def _scope() -> DataScope | None:
     except (DataSourceError, DatasetNotConfigured) as exc:  # the tools will report it in the answer
         log.warning("data scope unavailable: %s", exc)
         return None
+
+
+def _traffic_period(period: Period) -> Period:
+    """'The latest week' of a traffic question counts back from the newest traffic count, which can be
+    much older than the newest air reading."""
+    try:
+        start, end, _ = app.state.repo.default_window("traffic_counts")
+    except (DataSourceError, DatasetNotConfigured) as exc:  # the tool will report it in the answer
+        log.warning("traffic coverage unavailable: %s", exc)
+        return period
+    shift = timedelta(days=7 * period.weeks_back)
+    return Period(start=cet_date(start) - shift, end=cet_date(end) - shift)
 
 
 def _model_problem(language: str, detail: str) -> str:
@@ -368,9 +395,11 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
         frame.period = None
         return _ask(session_id, session, backend_question(frame, scope, {"period"},
                     period_note(frame.language, problem, scope), "period"), frame)
-    if (app.state.settings.assume_latest_week and not frame.period and frame.intent != "inventory"):
+    if (app.state.settings.assume_latest_week and not frame.period and frame.intent not in NO_DETAILS):
         frame.period = Period(weeks_back=0)
         frame.assumed = [*frame.assumed, "period"]
+    if frame.intent == "traffic" and frame.period and frame.period.weeks_back is not None:
+        frame.period = await run_in_threadpool(_traffic_period, frame.period)
     if frame.missing():
         return _ask(session_id, session, backend_question(frame, scope, note=frame.clarification_note), frame)
 
