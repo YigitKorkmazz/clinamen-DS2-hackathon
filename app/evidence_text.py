@@ -41,7 +41,7 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_hourly": "Traffic - vehicles per hour",
         "chart_traffic_daily": "Traffic - vehicles per day",
         "unit_vehicles": "vehicles",
-        "faulty_removed": '{sensor}: {count} faulty readings were removed before calculating.',
+        "faulty_removed": '{sensor}: faulty readings removed before calculating: {count}.',
         "traffic_ends": 'Traffic counts end on {date}; there is no traffic data after that day.',
         "place_unconfirmed": "Sensor places shown are unconfirmed: they come from the organisers' materials, not from the data.",
     },
