@@ -37,6 +37,9 @@ LEADING_ROWS = 5
 MIN_RANKED_PERCENT = 25  # derived sensor lists: below this share of hours a sensor is named, not ranked
 MAX_WEEKS_BACK = 52
 HOURLY_PEAK_CHART_MAX_DAYS = 14
+LIMIT_WORDS = re.compile(r"\blimit\b|target value", re.IGNORECASE)
+UNIT_CAVEAT = ("Units: the data does not state them; the readings are assumed to be in µg/m³, which the pilot has "
+               "not confirmed yet. Every limit result here holds only if that assumption is right.")
 RANK_BY_ALIASES = {
     "period_average": "period_average", "average": "period_average", "mean": "period_average", "avg": "period_average",
     "highest_hourly": "highest_hourly", "highest": "highest_hourly", "peak": "highest_hourly", "max": "highest_hourly",
@@ -380,6 +383,8 @@ class AirQualityTools(OverviewTools, ContextTools):
         faults = self._removed_faults(rows, sensors, start, end)
         period = summaries[0][1]["period"]
         self.evidence.add_period(period["start"], period["end"])
+        if too_few := self._too_few_to_rank(key, period, summaries, sensors):
+            return too_few
         ranking = analysis.rank(summaries, rank_by)
         names = {s.id: s.name for s in sensors}
         rows = analysis.ranking_rows(ranking)
@@ -437,6 +442,32 @@ class AirQualityTools(OverviewTools, ContextTools):
             **({"data_read_incomplete": True} if incomplete else {}),
             **({"skipped_sensors_not_measuring_this": skipped} if skipped else {}),
         }
+
+    def _too_few_to_rank(self, key, period, summaries, sensors) -> dict[str, Any] | None:
+        """No sensor has readings in MIN_RANKED_PERCENT of the hours: any order would come from a few stray
+        readings, so the result names each sensor with its coverage instead of a ranking or a leader."""
+        with_data = [(sid, m) for sid, m in summaries if m["status"] == "ok"]
+        if not with_data or any(m["completeness_percent"] >= MIN_RANKED_PERCENT for _, m in with_data):
+            return None
+        info = self.limits["pollutants"][key]
+        names = {s.id: s.name for s in sensors}
+        rows = sorted(({"sensor_name": names[sid], "hours_with_reading": m["hours_with_reading"],
+                        "hours_expected": m["hours_expected"], "completeness_percent": m["completeness_percent"]}
+                       for sid, m in with_data), key=lambda r: -r["hours_with_reading"])
+        span = f"{period['start']} to {period['end']} ({period['days']} days)"
+        listed = "; ".join(f"{r['sensor_name']} {r['hours_with_reading']} of {r['hours_expected']} hours "
+                           f"({r['completeness_percent']}%)" for r in rows[:MAX_MODEL_ROWS])
+        facts = [f"{info['name']}, {span}: too few readings to rank the sensors. No sensor has readings in at least "
+                 f"{MIN_RANKED_PERCENT}% of the hours, so no sensor is named highest or lowest and no average is "
+                 f"compared. Readings per sensor: {listed}."]
+        without = [names[sid] for sid, m in summaries if m["status"] != "ok"]
+        if without:
+            facts.append(f"No {info['name']} readings at all: {', '.join(without)}.")
+        self.evidence.warn(self._text("incomplete_comparison", sensors=", ".join(r["sensor_name"] for r in rows)))
+        self._facts(facts)
+        return {"period": period, "status": "too_few_readings_to_rank", "pollutant_info": self._info(key),
+                "sensors_with_too_few_readings": rows[:MAX_MODEL_ROWS],
+                **({"sensors_without_data": without} if without else {}), "facts": facts}
 
     def _compact_ranking(self, key, period, ranking, rows) -> tuple[list[str], dict[str, Any]]:
         """Many sensors: cut the ranking in place to its leading rows and the last one, and summarise the limit
@@ -832,12 +863,25 @@ class AirQualityTools(OverviewTools, ContextTools):
             result = fn(*fn_args)
             if name != "find_sensors":
                 self.analysis_ran = True
-            return result
+            return self._with_unit_caveat(result)
         except ToolError as exc:
             return {"error": str(exc)}
         except (DataSourceError, DatasetNotConfigured) as exc:
             self.evidence.warn(self._text("not_retrieved", error=exc))
             return {"error": f"Data could not be retrieved: {exc}"}
+
+    def _with_unit_caveat(self, result: Any) -> Any:
+        """Until the pilot confirms the units, a limit result is only as good as the µg/m³ assumption: say so
+        next to every result that judges a limit, so it is never presented as a settled compliance finding."""
+        if self.limits.get("units_confirmed", True) or not isinstance(result, dict) or "error" in result:
+            return result
+        facts = result.get("facts") or []
+        if not any(LIMIT_WORDS.search(f) for f in facts if isinstance(f, str)):
+            return result
+        self.evidence.warn(self._text("unit_assumed"))
+        self._facts([UNIT_CAVEAT])
+        return {**result, "unit_assumed": {"unit": "µg/m³", "confirmed": False},
+                "facts": [*facts, UNIT_CAVEAT]}
 
     @property
     def _lang(self) -> str:

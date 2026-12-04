@@ -121,8 +121,28 @@ class OverviewTools:
             block["status"] = "no_data"
             return block, [f"{name}, {span}: no sensor has readings."], None
         enough = [d for d in data if d[2]["completeness_percent"] >= ENOUGH_PERCENT]
-        used = enough or data
-        thin = [s.name for s, _, m in data if (s, _, m) not in used]
+        thin = sorted((d for d in data if d[2]["completeness_percent"] < ENOUGH_PERCENT),
+                      key=lambda d: -d[2]["completeness_percent"])
+        thin_rows = [{"sensor_name": s.name, "completeness_percent": m["completeness_percent"],
+                      "hours_with_reading": m["hours_with_reading"]} for s, _, m in thin]
+        limit, limit_line = self._overview_limit(info, data, incomplete)
+        if limit:
+            block["limit"] = limit
+        if not enough:
+            # A handful of readings would still give a number: an "average" or a "highest sensor" from them
+            # would read as a settled answer, so there is none.
+            block.update({"status": "too_few_readings", "sensors_with_too_few_readings": thin_rows[:NAMED_SENSORS]})
+            best = thin_rows[0]
+            lines = [f"{name}, {span}: too few readings to say how the air was. Each of the {len(data)} sensor(s) with "
+                     f"readings has them in under {ENOUGH_PERCENT}% of the hours (the most: {best['sensor_name']}, "
+                     f"{best['hours_with_reading']} of {data[0][2]['hours_expected']} hours, "
+                     f"{best['completeness_percent']}%), so no average and no highest sensor are given."]
+            if latest := self._latest_day(data):
+                block["latest_day_with_enough_readings"] = latest
+                lines.append(f"{name} on {latest['date']}, the latest day with enough readings: average across "
+                             f"{latest['sensors_judged']} sensor(s) {latest['average_across_sensors']} {unit}.")
+            return block, lines, limit_line
+        used = enough
         used.sort(key=lambda d: -d[2]["period_average"])
 
         def row(d) -> dict[str, Any]:
@@ -138,17 +158,17 @@ class OverviewTools:
                      f"lowest {used[-1][0].name} {used[-1][2]['period_average']} {unit}")
         lines = [line + "."]
         if thin:
-            block["left_out_readings_in_under_25_percent_of_hours"] = thin[:NAMED_SENSORS]
-            lines.append(f"Left out of the {name} average, readings in under {ENOUGH_PERCENT}% of the hours: "
-                         f"{len(thin)} sensor(s).")
+            # kept apart from the highest/lowest above, each with its own coverage, so it is never read as ranked
+            block["left_out_readings_in_under_25_percent_of_hours"] = thin_rows[:NAMED_SENSORS]
+            listed = ", ".join(f"{r['sensor_name']} ({r['completeness_percent']}%)" for r in thin_rows[:NAMED_SENSORS])
+            more = f" and {len(thin) - NAMED_SENSORS} more" if len(thin) > NAMED_SENSORS else ""
+            lines.append(f"Left out of the {name} average and of highest/lowest, readings in under {ENOUGH_PERCENT}% "
+                         f"of the hours: {listed}{more}.")
         if latest := self._latest_day(data):
             block["latest_day_with_enough_readings"] = latest
             lines.append(f"{name} on {latest['date']}, the latest day with enough readings: average across "
                          f"{latest['sensors_judged']} sensor(s) {latest['average_across_sensors']} {unit}.")
-        limit, limit_line = self._overview_limit(info, data, incomplete)
-        if limit:
-            block["limit"] = limit
-        elif info.get("checks") == []:
+        if not limit and info.get("checks") == []:
             block["no_limit"] = f"There is no EU limit value for {name}."
         self._chart(key, start, end, [(s, series) for s, series, _ in used[:CHART_SENSORS]])
         return block, lines, limit_line

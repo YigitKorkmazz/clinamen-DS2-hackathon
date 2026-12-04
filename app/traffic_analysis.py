@@ -21,6 +21,7 @@ STANDOUT = 1.2  # a "high" day is at least 20% above a typical day
 HIGH_DAYS = 5
 BASELINE_DAYS = 28  # "typical day" = median over the 4 weeks up to the end of the period
 NORMAL_TRAFFIC = (85, 115)  # % of a usual day that counts as ordinary traffic
+NOT_ASSESSED = "not_assessed"
 
 
 def _hour(t: datetime) -> datetime:
@@ -88,21 +89,28 @@ def analyse(
         return out
 
     values, vehicles = [p[1] for p in pairs], [p[2] for p in pairs]
-    r = round(correlation(values, vehicles), 2) if len(set(values)) > 1 and len(set(vehicles)) > 1 else 0.0
+    # A constant series has no correlation at all: that is "cannot tell", not "unrelated".
+    varies = len(set(values)) > 1 and len(set(vehicles)) > 1
+    r = round(correlation(values, vehicles), 2) if varies else None
     ordered = sorted(pairs, key=lambda p: p[2])
     quarter = max(1, len(ordered) // 4)
     quiet, busy = ordered[:quarter], ordered[-quarter:]
     hourly = {
         "correlation": r,
-        "follows_traffic": link_strength(r),
+        "follows_traffic": link_strength(r) if r is not None else NOT_ASSESSED,
         "busiest_quarter": {"vehicles_per_hour": round(mean(p[2] for p in busy)), "average": r1(mean(p[1] for p in busy))},
         "quietest_quarter": {"vehicles_per_hour": round(mean(p[2] for p in quiet)), "average": r1(mean(p[1] for p in quiet))},
     }
     out["hourly"] = hourly
+    if r is None:
+        link = (f"Hour by hour, {pollutant_name} at {sensor_name} cannot be compared with the traffic count, because "
+                f"{'the traffic count' if len(set(vehicles)) <= 1 else pollutant_name} did not change over these hours.")
+    else:
+        link = (f"Hour by hour, {pollutant_name} at {sensor_name} {hourly['follows_traffic']} follows the traffic count "
+                f"(correlation {r}; 1 would mean they rise and fall exactly together, 0 that they are unrelated).")
     facts = [
         head,
-        f"Hour by hour, {pollutant_name} at {sensor_name} {hourly['follows_traffic']} follows the traffic count "
-        f"(correlation {r}; 1 would mean they rise and fall exactly together, 0 that they are unrelated). "
+        f"{link} "
         f"In the busiest quarter of hours (about {hourly['busiest_quarter']['vehicles_per_hour']} vehicles per hour) "
         f"the average was {hourly['busiest_quarter']['average']} {unit}; in the quietest quarter (about "
         f"{hourly['quietest_quarter']['vehicles_per_hour']} vehicles per hour) it was "
@@ -177,8 +185,9 @@ def compact_fact(r: dict[str, Any], unit: str) -> str:
         return r["facts"][-1]
     h = r["hourly"]
     where = f" (counter {r['counter_distance_km']} km away)" if "counter_distance_km" in r else ""
-    line = (f"{r['sensor_name']}{where}: {h['follows_traffic']} follows traffic "
-            f"(correlation {h['correlation']}; busiest hours {h['busiest_quarter']['average']} {unit}, quietest "
+    link = (f"{h['follows_traffic']} follows traffic (correlation {h['correlation']}; " if h["correlation"] is not None
+            else "hour by hour cannot be compared with traffic (one of the two did not change; ")
+    line = (f"{r['sensor_name']}{where}: {link}busiest hours {h['busiest_quarter']['average']} {unit}, quietest "
             f"{h['quietest_quarter']['average']} {unit})")
     days = r.get("days") or {}
     high = days.get("high_days") or []
@@ -190,27 +199,71 @@ def compact_fact(r: dict[str, Any], unit: str) -> str:
     return line + "."
 
 
+def _hourly_link(strengths: set[str]) -> str:
+    """How the pollutant moves with traffic hour by hour, over all sensors that could be judged."""
+    judged = strengths - {NOT_ASSESSED}
+    if not judged:
+        return NOT_ASSESSED
+    if judged == {"hardly"}:
+        return "hardly_follows_traffic"
+    if "hardly" not in judged:
+        return "follows_traffic"
+    return "mixed"
+
+
+def _high_days(labels: set[str]) -> str:
+    """What traffic was like on the days with the highest pollution, over all sensors that could be judged."""
+    judged = labels - {NOT_ASSESSED}
+    if not judged:
+        return NOT_ASSESSED
+    if judged == {"no_high_days"}:
+        return "no_high_days"
+    if judged <= {"ordinary", "lower", "no_high_days"}:
+        return "not_higher"
+    if judged <= {"higher", "no_high_days"}:
+        return "higher"
+    return "mixed"
+
+
 def verdict(results: list[dict[str, Any]]) -> dict[str, Any]:
     """Labels for 'was it the traffic?', from the per-sensor numbers. No sentences: the model words the answer.
 
-    overall: traffic_does_not_explain (the high days had ordinary or less traffic, or no day stood out),
-    traffic_may_have_contributed (the high days had more traffic), mixed, or insufficient_data."""
+    The two questions are judged apart and both are returned, so neither can hide the other:
+    hourly_link: does the pollutant rise and fall with traffic hour by hour (follows_traffic,
+        hardly_follows_traffic, mixed, not_assessed);
+    high_days: was traffic unusual on the most polluted days (higher, not_higher, no_high_days, mixed,
+        not_assessed).
+    overall combines them:
+    - traffic_may_have_contributed: the high days had more traffic, and the hours do not contradict it;
+    - follows_traffic_hour_by_hour: the pollutant moves with traffic, but the high days did not have more
+      traffic (or no day stood out, or the days could not be judged);
+    - no_link_found: what could be judged shows no link (hardly any hourly link, and the high days had no more
+      traffic than usual);
+    - mixed: the sensors or the two questions disagree;
+    - insufficient_data: nothing could be judged.
+    None of these is a cause: proves_cause is always False."""
     per_sensor = {}
     for r in results:
         if r.get("status") != "ok":
             continue
         days = r.get("days") or {}
         per_sensor[r["sensor_name"]] = {
-            "high_days_traffic": days.get("high_days_traffic") or ("no_high_days" if days else "not_assessed"),
+            "high_days_traffic": days.get("high_days_traffic") or ("no_high_days" if days else NOT_ASSESSED),
             "hourly_link_to_traffic": r["hourly"]["follows_traffic"],
+            "hourly_correlation": r["hourly"]["correlation"],
         }
-    labels = {v["high_days_traffic"] for v in per_sensor.values()} - {"not_assessed"}
-    if not labels:
+    hourly = _hourly_link({v["hourly_link_to_traffic"] for v in per_sensor.values()})
+    high = _high_days({v["high_days_traffic"] for v in per_sensor.values()})
+    if hourly == NOT_ASSESSED and high == NOT_ASSESSED:
         overall = "insufficient_data"
-    elif labels <= {"ordinary", "lower", "no_high_days"}:
-        overall = "traffic_does_not_explain"
-    elif labels == {"higher"}:
-        overall = "traffic_may_have_contributed"
-    else:
+    elif high == "higher":
+        overall = "traffic_may_have_contributed" if hourly != "hardly_follows_traffic" else "mixed"
+    elif high == "mixed" or hourly == "mixed":
         overall = "mixed"
-    return {"overall": overall, "per_sensor": per_sensor, "proves_cause": False}
+    elif hourly == "follows_traffic":
+        overall = "follows_traffic_hour_by_hour"
+    else:
+        # what could be judged shows no link: hardly any hourly link and/or no more traffic on the high days
+        overall = "no_link_found"
+    return {"overall": overall, "hourly_link": hourly, "high_days": high, "per_sensor": per_sensor,
+            "proves_cause": False}

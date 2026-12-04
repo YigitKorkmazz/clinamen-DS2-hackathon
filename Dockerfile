@@ -26,4 +26,5 @@ ENV PATH="/app/.venv/bin:$PATH" \
     CACHE_DIR=/tmp/ds2cache
 
 EXPOSE 8080
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+# One worker: conversations are kept in this process's memory, a second worker would not see them.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1"]

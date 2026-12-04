@@ -133,3 +133,95 @@ def test_followup_preserves_the_measure_used_for_an_ordinary_comparison():
     assert "2026-11-08 to 2026-11-14" in previous["message"]
     assert "averages" in switch["message"]
     assert not any(s["label"] == "Compare hourly peaks" for s in suggestions)
+
+
+# ---- too few readings: no confident average, ranking or overview ----------------------------------------
+
+
+class SparseRepository:
+    """One reading per sensor in a whole week (and optionally one well-covered sensor)."""
+
+    def __init__(self, covered: bool = False):
+        self.covered = covered
+        self.source = SourceRecord(dataset="air_measurements", catalog_id="review", origin="sample",
+                                   fetched_at=START, endpoint="http://review.test", records=4)
+
+    def sensors(self):
+        ids = ["1", "2", "3"] + (["4"] if self.covered else [])
+        return [Sensor(i, f"Sensor {i}", None, None, None, ["pm10", "pm25"]) for i in ids], self.source
+
+    def time_range(self):
+        return START, START + timedelta(days=7), self.source
+
+    def measurements(self, start, end, sensor_ids=None):
+        rows = [Measurement(START + timedelta(days=int(i), hours=12), i, {"pm10": 80.0 * int(i), "pm25": 40.0 * int(i)})
+                for i in ("1", "2", "3")]
+        if self.covered:
+            rows += [Measurement(START + timedelta(hours=h), "4", {"pm10": 20.0, "pm25": 10.0}) for h in range(24 * 7)]
+        return [m for m in rows if sensor_ids is None or m.sensor_id in sensor_ids], self.source
+
+
+def sparse_tools(tmp_path, covered=False, intent="overview"):
+    frame = Frame(question="How is the air?", intent=intent, period=Period(start=START.date(), end=date(2026, 11, 14)))
+    return AirQualityTools(SparseRepository(covered), Settings(llm_provider="test", cache_dir=tmp_path), Evidence(),
+                           frame=frame)
+
+
+def test_overview_with_one_reading_per_sensor_gives_no_average(tmp_path):
+    result = sparse_tools(tmp_path).air_overview(start_date="2026-11-08", end_date="2026-11-14")
+    for block in result["pollutants"]:
+        assert block["status"] == "too_few_readings"
+        assert "average_across_sensors" not in block and "highest_sensor" not in block
+        assert {r["sensor_name"] for r in block["sensors_with_too_few_readings"]} == {"Sensor 1", "Sensor 2", "Sensor 3"}
+        assert block["limit"]["verdict"] == "cannot_be_judged"
+    assert any("too few readings to say how the air was" in f for f in result["facts"])
+    assert not any("average across" in f for f in result["facts"])
+
+
+def test_overview_keeps_thin_sensors_out_of_the_ranking_and_names_them(tmp_path):
+    result = sparse_tools(tmp_path, covered=True).air_overview(start_date="2026-11-08", end_date="2026-11-14")
+    pm10 = result["pollutants"][0]
+    assert pm10["average_across_sensors"] == 20.0 and pm10["highest_sensor"]["sensor_name"] == "Sensor 4"
+    assert [r["sensor_name"] for r in pm10["left_out_readings_in_under_25_percent_of_hours"]] == [
+        "Sensor 1", "Sensor 2", "Sensor 3"]
+    assert any("Left out of the PM10 average and of highest/lowest" in f and "Sensor 3 (1%)" in f
+               for f in result["facts"])
+
+
+def test_comparison_with_one_reading_per_sensor_names_no_leader(tmp_path):
+    tools = sparse_tools(tmp_path, intent="compare")
+    tools.frame = None  # the comparison itself, without the overview gate
+    result = tools.compare_sensors("pm10", start_date="2026-11-08", end_date="2026-11-14")
+    assert result["status"] == "too_few_readings_to_rank"
+    assert analysis.ranking_rows(result) == [] and tools.evidence.leading_sensor is None
+    assert [r["hours_with_reading"] for r in result["sensors_with_too_few_readings"]] == [1, 1, 1]
+    assert "no sensor is named highest or lowest" in result["facts"][0]
+    assert not tools.evidence.charts
+
+
+def test_one_sensor_with_a_few_readings_says_the_average_is_not_the_period(tmp_path):
+    tools = sparse_tools(tmp_path)
+    tools.frame = None
+    result = tools.summarize_air_quality("2", "pm10", start_date="2026-11-08", end_date="2026-11-14")
+    assert any("Average of the few readings there are: 160.0" in f and "1 of 168 hours" in f for f in result["facts"])
+    assert not any(f.startswith("Average over the whole period") for f in result["facts"])
+
+
+# ---- limit results carry the unconfirmed unit -------------------------------------------------------------
+
+
+def test_limit_results_say_the_unit_is_assumed_until_confirmed(tmp_path):
+    tools = AirQualityTools(NineSensorRepository(), Settings(llm_provider="test", cache_dir=tmp_path), Evidence())
+    result = tools.compare_sensors("pm10", start_date="2026-11-08", end_date="2026-11-08")
+    assert result["unit_assumed"] == {"unit": "µg/m³", "confirmed": False}
+    assert any(f.startswith("Units: the data does not state them") for f in result["facts"])
+    assert any("µg/m³" in w and "not confirmed" in w for w in tools.evidence.warnings)
+
+
+def test_confirmed_units_drop_the_caveat_and_results_without_limits_never_get_it(tmp_path):
+    tools = AirQualityTools(NineSensorRepository(), Settings(llm_provider="test", cache_dir=tmp_path), Evidence())
+    no_limit = {"facts": ["Sensor 1: readings in 24 of 24 hours."]}
+    assert tools._with_unit_caveat(no_limit) is no_limit and not tools.evidence.warnings
+    tools.limits = {**tools.limits, "units_confirmed": True}
+    result = tools.compare_sensors("pm10", start_date="2026-11-08", end_date="2026-11-08")
+    assert "unit_assumed" not in result and not any(f.startswith("Units:") for f in result["facts"])

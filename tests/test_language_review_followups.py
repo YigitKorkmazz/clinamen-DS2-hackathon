@@ -21,7 +21,7 @@ from tests.test_answer_check import CALL, history
 from tests.test_language_review import DAILY_25, INCOMPLETE
 from tests.test_multilingual import QUESTIONS, ambiguous, api, choose, post  # noqa: F401 - api is a fixture
 
-NOT_TRAFFIC = {"traffic_does_not_explain"}
+NOT_TRAFFIC = {"no_link_found"}
 DATES = [f"2026-11-{day:02d}" for day in range(8, 26)]
 RESULT = {"facts": ["PM10 average 27.4 µg/m³, highest at 08:00 on " + ", ".join(DATES)]}
 

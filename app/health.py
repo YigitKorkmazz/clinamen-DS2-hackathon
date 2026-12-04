@@ -1,6 +1,6 @@
-"""Optional deep health check: GET /api/health?probe=true.
+"""Readiness (GET /api/ready) and the optional deep health check (GET /api/health?probe=true).
 
-The plain /api/health stays instant and offline (it is safe as a Kubernetes probe). The probe
+Readiness is decided from local state only, so it is instant and safe to poll. The deep check
 asks the real dependencies and returns a plain reason for each failure, never a token or key.
 """
 
@@ -20,6 +20,18 @@ OPTIONAL_DATASETS = ("traffic_counts", "city_districts", "settlements", "streets
 # Used when configured; without them the sensor list is derived and traffic counters are added together.
 LISTS_IF_CONFIGURED = ("air_sensors", "traffic_counters")
 OUTLINE_PROBE_ID = "5410"  # a city district; the outline dataset answers only to ?id=
+
+
+def not_ready(settings: Settings, model_ready: bool, model_error: str | None) -> list[str]:
+    """Why questions cannot be answered yet, from configuration alone (nothing is contacted). Empty = ready.
+    A Connector outage is not counted: it is reported in the answer, and no other pod would do better."""
+    problems = [] if model_ready else [model_error or "The language model is not set up."]
+    for key in AGENT_DATASETS:
+        try:
+            endpoint_for(key, settings)
+        except DatasetNotConfigured as exc:  # names the settings, never their values
+            problems.append(str(exc))
+    return problems
 
 
 def probe_data(repo: AirQualityRepository) -> dict:

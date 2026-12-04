@@ -112,6 +112,7 @@
       mapMarker: "{name} — sensor details",
       mapOpenOsm: "Open in OpenStreetMap",
       mapAttribution: "{osm} contributors",
+      contextLost: "The earlier conversation is no longer available on the server, so this answer does not use it.",
     },
     sl: {
       langLabel: "Jezik",
@@ -220,6 +221,7 @@
       mapMarker: "{name} – podrobnosti senzorja",
       mapOpenOsm: "Odpri v OpenStreetMap",
       mapAttribution: "sodelujoči pri {osm}",
+      contextLost: "Prejšnji pogovor na strežniku ni več na voljo, zato ga ta odgovor ne upošteva.",
     },
     hu: {
       langLabel: "Nyelv",
@@ -314,6 +316,7 @@
       mapMarker: "{name} – szenzor részletei",
       mapOpenOsm: "Megnyitás az OpenStreetMapen",
       mapAttribution: "{osm} közreműködők",
+      contextLost: "A korábbi beszélgetés már nem érhető el a szerveren, ezért ez a válasz nem veszi figyelembe.",
     },
     de: {
       langLabel: "Sprache",
@@ -411,6 +414,7 @@
       mapMarker: "{name} – Sensordetails",
       mapOpenOsm: "In OpenStreetMap öffnen",
       mapAttribution: "{osm}-Mitwirkende",
+      contextLost: "Das bisherige Gespräch ist auf dem Server nicht mehr verfügbar, daher berücksichtigt diese Antwort es nicht.",
     },
     it: {
       langLabel: "Lingua",
@@ -508,6 +512,7 @@
       mapMarker: "{name} – dettagli del sensore",
       mapOpenOsm: "Apri in OpenStreetMap",
       mapAttribution: "contributori di {osm}",
+      contextLost: "La conversazione precedente non è più disponibile sul server, quindi questa risposta non ne tiene conto.",
     },
     fr: {
       langLabel: "Langue",
@@ -607,6 +612,7 @@
       mapMarker: "{name} – détails du capteur",
       mapOpenOsm: "Ouvrir dans OpenStreetMap",
       mapAttribution: "les contributeurs d'{osm}",
+      contextLost: "La conversation précédente n'est plus disponible sur le serveur ; cette réponse n'en tient donc pas compte.",
     },
     tr: {
       langLabel: "Dil",
@@ -701,6 +707,7 @@
       mapMarker: "{name} – sensör ayrıntıları",
       mapOpenOsm: "OpenStreetMap'te aç",
       mapAttribution: "{osm} katkıda bulunanlar",
+      contextLost: "Önceki konuşma artık sunucuda mevcut değil, bu nedenle bu yanıt onu dikkate almıyor.",
     },
     el: {
       langLabel: "Γλώσσα",
@@ -798,6 +805,7 @@
       mapMarker: "{name} – λεπτομέρειες αισθητήρα",
       mapOpenOsm: "Άνοιγμα στο OpenStreetMap",
       mapAttribution: "συντελεστές του {osm}",
+      contextLost: "Η προηγούμενη συνομιλία δεν είναι πλέον διαθέσιμη στον διακομιστή, οπότε αυτή η απάντηση δεν τη λαμβάνει υπόψη.",
     },
     ro: {
       langLabel: "Limbă",
@@ -900,6 +908,7 @@
       mapMarker: "{name} – detalii despre senzor",
       mapOpenOsm: "Deschide în OpenStreetMap",
       mapAttribution: "contributorii {osm}",
+      contextLost: "Conversația anterioară nu mai este disponibilă pe server, așa că acest răspuns nu ține cont de ea.",
     },
   };
 
@@ -1118,6 +1127,8 @@
       const said = t.pending || t.error ? null : t.clar?.language || t.lang;
       const mark = said ? ` lang="${esc(said)}"` : "";
       if (mark) body = `<div${mark}>${body}</div>`;
+      // The server restarted or dropped this conversation: earlier turns are only on this device now.
+      if (t.contextLost && !t.pending && !t.error) body = `<p class="context-note" role="note">${icon.info}${esc(i18n("contextLost"))}</p>${body}`;
       const ev = t.evidence;
       // Data notes are written by the code that fetched the data, not by the model.
       const notes = ev && !t.pending && ev.warnings.length
@@ -1298,6 +1309,7 @@
       if (!body) throw new Error(i18n("errConnectionEnded"));
       chat.sessionId = body.session_id;
       chat.turns.forEach((t) => { if (t !== turn && isOpen(t)) t.closed = true; }); // the server keeps one open question
+      if (body.meta && body.meta.context_lost) turn.contextLost = true;
       if (body.type === "clarification") turn.clar = body.clarification;
       else { turn.a = body.answer; turn.lang = body.language || null; turn.evidence = body.evidence; turn.settled = body.settled || null; turn.fallback = !!(body.meta && body.meta.fallback); turn.followUps = body.follow_ups || []; }
     } catch (err) {

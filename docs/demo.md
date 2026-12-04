@@ -19,20 +19,21 @@ If real endpoints are unavailable, keep rehearsing with clearly labelled sample 
 
 ## Notes for the live Murska Sobota data
 
-- There is no air-sensor or traffic-counter list. Configure `DS2_AIR_MEASUREMENTS`, `DS2_TRAFFIC_COUNTS`, `DS2_CITY_DISTRICTS`, `DS2_SETTLEMENTS`, `DS2_STREETS`, `DS2_BIKE_STATIONS` and `DS2_GEO` (`_URL` and `_TOKEN` each). Step 1 and the `air_sensors` part of step 2 below do not apply.
-- Sensors have no names or coordinates, so there is no sensor map. Place names shown for a few sensors are unconfirmed; say so if they appear on screen.
+- The air-sensor list (18 sensors) and the traffic-counter list (13 counters) have names and GeoJSON positions. Configure `DS2_AIR_SENSORS`, `DS2_AIR_MEASUREMENTS`, `DS2_TRAFFIC_COUNTERS`, `DS2_TRAFFIC_COUNTS`, `DS2_CITY_DISTRICTS`, `DS2_SETTLEMENTS`, `DS2_STREETS`, `DS2_BIKE_STATIONS` and `DS2_GEO` (`_URL` and `_TOKEN` each).
+- Sensors appear on the OpenStreetMap sensor map below the charts, and traffic checks use the nearest counter within 1 km. Bike stations still have no positions.
+- Units are not stated in the data: limit results assume µg/m³ and say so until the pilot confirms the units.
 - Traffic counts end on 2 November 2026. Ask traffic questions about weeks before that, or show how the agent says the data is missing.
 - Questions that show the live data well: `Which sensors have data problems?`, `Compare PM10 averages across all sensors in the latest week.`, then `Was it the traffic?`, `How busy was the traffic from 2026-10-26 to 2026-11-01?`, `Which bike stations are in Murska Sobota?`, `In which settlement is Cvetna ulica?`, and one question in Slovenian, Greek or Romanian.
-- Traffic can be part of the story, but only as the check reports it: whether readings moved together, never a cause. Adjust the 3:20 line of the plan accordingly.
+- Traffic can be part of the story, but only as the check reports it: the hourly link and the traffic on the high days, reported separately, never a cause. Adjust the 3:20 line of the plan accordingly.
 
 ## Recording plan (at most four minutes)
 
 | Time | Show | Explain |
 | --- | --- | --- |
 | 0:00–0:25 | App and one sentence about the user | “A resident or city officer can ask about air quality without knowing sensor IDs or the dataset schema.” Mention existing code/frameworks used. |
-| 0:25–1:00 | Ask `Which sensor had the highest PM10?` | The agent asks for the missing period and measure instead of guessing. Choose options that match the real dataset. |
+| 0:25–1:00 | Ask `Which sensor had the highest PM10?` | The agent asks which measure (period average or highest hourly reading) instead of guessing, and says it used the most recent 7 days with data because no period was given. |
 | 1:00–1:50 | Tool progress, answer, chart, and location context | Explain the computed result and the distinction between a period average and a single hourly peak. Use actual pilot results only. |
-| 1:50–2:35 | Open **Data & agent details** | Show the Connector dataset, requested period, fetch time, and records. Explain what the numbers mean and where they came from. |
+| 1:50–2:35 | Open **Data & agent details** | Show the Connector dataset, requested period, records, tool arguments and answer checks. Explain what the numbers mean and where they came from. |
 | 2:35–3:20 | A follow-up or an incomplete-data example | Show that the app works for another question and exposes gaps rather than presenting missing data as zero. Do not promise a real gap exists before inspecting the data. |
 | 3:20–3:50 | Return to the main result | State the practical benefit and current scope: sensor summaries/comparisons, no causal claim about traffic. |
 | 3:50–4:00 | Finish | State the agent name and pilot; keep the final video within four minutes. |

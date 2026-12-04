@@ -15,6 +15,7 @@ from app.timeutil import CET, cet_date
 MIN_HOURS_PER_DAY = 18
 MIN_HOURS_PER_8H = 6
 COMPARABLE_COMPLETENESS = 0.75
+THIN_PERCENT = 25  # below this share of hours an average stands for a few readings, not for the period
 
 
 @lru_cache
@@ -179,8 +180,11 @@ def summary_facts(sensor_name: str, s: dict[str, Any]) -> list[str]:
     facts = [
         f"{sensor_name}, {name}, {span}: readings in {s['hours_with_reading']} of {s['hours_expected']} hours "
         f"({s['completeness_percent']}%).",
-        f"Average over the whole period: {s['period_average']} {unit}. This is a period average and is not "
-        "compared with daily or annual limits.",
+        (f"Average over the whole period: {s['period_average']} {unit}. This is a period average and is not "
+         "compared with daily or annual limits." if s["completeness_percent"] >= THIN_PERCENT else
+         f"Average of the few readings there are: {s['period_average']} {unit}, from only {s['hours_with_reading']} of "
+         f"{s['hours_expected']} hours, so it does not stand for the whole period. It is not compared with daily or "
+         "annual limits."),
         f"Highest single hourly value: {s['highest_hourly']['value']} {unit} at {s['highest_hourly']['time']}.",
     ]
     facts += [limit_fact(c, unit) for c in s.get("limit_checks", [])]

@@ -16,7 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
@@ -42,7 +42,7 @@ from app.clarify import (
 )
 from app.config import get_settings
 from app.errors import describe_model_failure, describe_startup_failure
-from app.health import probe_data, probe_model
+from app.health import not_ready, probe_data, probe_model
 from app.ratelimit import RateLimiter
 from app.connector import ConnectorClient, DataSourceError
 from app.datasets import DatasetNotConfigured, configured_keys
@@ -71,6 +71,9 @@ class Session:
     pending: Pending | None = None  # the open clarifying question and the request it belongs to
     last_frame: Frame | None = None  # the user's explicit choices in the last answered request
     small_talk: list[tuple[str, str]] = field(default_factory=list)  # recent greetings and replies, no data
+    # The page sent an id this server does not know (a restart, or evicted as the oldest): the next answer says
+    # that the earlier conversation is gone. Cleared once an answer has said so.
+    context_lost: bool = False
     # One request at a time per conversation: two at once would each start from the same history, and the
     # one that finished last would overwrite the other's turn.
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -165,10 +168,26 @@ def index() -> HTMLResponse:
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/api/live")
+def live() -> dict:
+    """Liveness: the process serves requests. Reads no state and asks nothing outside, so a model or Connector
+    outage never makes Kubernetes restart the pod."""
+    return {"status": "alive"}
+
+
+@app.get("/api/ready")
+def ready() -> JSONResponse:
+    """Readiness: 503 with the reasons while questions cannot be answered. Instant and offline, safe to poll."""
+    problems = not_ready(app.state.settings, app.state.model is not None, app.state.model_error)
+    if problems:
+        return JSONResponse({"status": "not_ready", "problems": problems}, status_code=503)
+    return JSONResponse({"status": "ready", "data_mode": app.state.settings.data_mode})
+
+
 @app.get("/api/health")
 def health(probe: bool = False) -> dict:
-    """Instant and offline by default (safe as a container probe). ?probe=true asks the Connector
-    and the model server for real and says what is wrong, if anything."""
+    """Status for people and scripts; always 200, also when degraded. Probes use /api/live and /api/ready.
+    ?probe=true asks the Connector and the model server for real and says what is wrong, if anything."""
     s = app.state.settings
     body = {
         "status": "ok" if app.state.model is not None else "degraded",
@@ -202,6 +221,17 @@ def _session(session_id: str) -> Session:
             sessions.pop(next(iter(sessions)))
         sessions[session_id] = Session()
     return sessions[session_id]
+
+
+def _resume(session_id: str | None) -> str:
+    """The conversation's id; a new one for a new chat. An id the server does not know starts a fresh session
+    marked as having lost its context: sessions live in this process's memory only."""
+    if session_id is None:
+        session_id = uuid.uuid4().hex
+        _session(session_id)  # known from here on: the streamed route resumes it a second time
+    elif session_id not in app.state.sessions:
+        _session(session_id).context_lost = True
+    return session_id
 
 
 def _ask(session_id: str, session: Session, clarification: Clarification, frame: Frame, **meta) -> dict:
@@ -289,7 +319,7 @@ async def chat_stream(req: ChatRequest, request: Request = None) -> StreamingRes
     tool callbacks can originate in worker threads, so marshal them onto the loop.
     """
     _throttle(request, req.language)
-    req = req.model_copy(update={"session_id": req.session_id or uuid.uuid4().hex})
+    req = req.model_copy(update={"session_id": _resume(req.session_id)})
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[dict] = asyncio.Queue()
 
@@ -334,7 +364,7 @@ async def _chat_in_time(req: ChatRequest, progress: Callable[[dict], None] | Non
     same conversation, the model or the data). Questions of one conversation run one at a time: two at once
     would start from the same history, and the one that finished last would overwrite the other's turn."""
     seconds = app.state.settings.request_deadline_seconds
-    req = req.model_copy(update={"session_id": req.session_id or uuid.uuid4().hex})
+    req = req.model_copy(update={"session_id": _resume(req.session_id)})
     session = _session(req.session_id)
     turn: dict[str, Pending | None] = {}  # the question open when this request got its turn
 
@@ -342,12 +372,16 @@ async def _chat_in_time(req: ChatRequest, progress: Callable[[dict], None] | Non
         async with session.lock:
             turn["open"] = session.pending
             try:
-                return await _chat(req, progress)
+                result = await _chat(req, progress)
             except HTTPException:
                 raise  # _chat has already put back what it took
             except BaseException:  # cancelled or failed: the user can still answer the open question
                 session.pending = session.pending or turn["open"]
                 raise
+            if session.context_lost:  # said once, with the first reply that arrives
+                result.setdefault("meta", {})["context_lost"] = True
+                session.context_lost = False
+            return result
 
     if not seconds:
         return await in_turn()

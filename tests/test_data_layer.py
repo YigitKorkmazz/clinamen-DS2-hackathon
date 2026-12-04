@@ -100,7 +100,9 @@ def test_tools_on_sample_data(tools):
     assert ranking[0]["sensor_id"] == "5401" and result["comparison_is_complete"]
     assert evidence.charts and evidence.charts[-1].limit_value == 50
     assert all(s.origin == "sample" for s in evidence.sources)
-    assert not evidence.warnings
+    # complete sample data: the only note is that the µg/m³ unit behind the limit checks is still unconfirmed
+    assert [w for w in evidence.warnings if "µg/m³" not in w] == []
+    assert result["unit_assumed"] == {"unit": "µg/m³", "confirmed": False}
 
     assert "error" in t.summarize_air_quality("5403", "pm25")
     assert "error" in t.summarize_air_quality("nope", "pm10")

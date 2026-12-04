@@ -1,4 +1,6 @@
 {
+  "units_confirmed": false,
+  "_units": "The Murska Sobota measurements do not state their units; every value is assumed to be in µg/m³. Set units_confirmed to true only after the pilot team confirms the units (record who confirmed it and when here), or add a conversion if they differ.",
   "_source": "European Commission, EU air quality standards: https://environment.ec.europa.eu/topics/air/air-quality/eu-air-quality-standards_en (read 2026-12-02). 'In force now' = Directive 2008/50/EC. 'From 2030' = revised Directive (EU) 2024/2881 as summarised on that page. WHO 2021 guideline values are NOT included because they could not be confirmed from a fetched source yet.",
   "pollutants": {
     "pm10": {
