@@ -11,6 +11,7 @@ import pytest
 from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
 
 from app import quality
+from app.agent import INSTRUCTIONS
 from app.answer_check import check_answer, mentions_date
 from app.clarify import DataScope, Frame, Period
 from app.config import Settings
@@ -294,3 +295,12 @@ def test_all_sensors_is_never_followed_by_which_sensor():
                            evidence={"pollutant": "PM10"})
     frame, _ = resolve_interpretation(value, text, None)
     assert frame.intent == "compare" and "sensor" not in frame.required()
+
+
+def test_the_user_message_states_the_language_without_ordering_it():
+    """Azure's prompt shield blocked 'Which bike stations are in Murska Sobota?' as a jailbreak
+    when an order about the language was appended to the user's own message."""
+    prompt = Frame(question="Which bike stations are in Murska Sobota?", language="en",
+                   intent="places").prompt(None)
+    assert prompt.splitlines()[:2] == ["Which bike stations are in Murska Sobota?", "Response language: en"]
+    assert "keep all explanations in that language" in INSTRUCTIONS
