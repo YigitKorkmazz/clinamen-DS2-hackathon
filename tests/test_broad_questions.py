@@ -48,6 +48,8 @@ def api(monkeypatch, tmp_path):
         if returns:
             return ModelResponse(parts=[TextPart("\n".join(returns[-1].content["facts"]))])
         asked = prompts[-1]
+        if "official air quality standards" in asked:
+            return ModelResponse(parts=[ToolCallPart("get_air_quality_standards", {})])
         if "general overview" in asked:
             return ModelResponse(parts=[ToolCallPart("air_overview", {"weeks_before_latest": 0})])
         if "about the data itself" in asked:
@@ -119,6 +121,33 @@ def test_questions_about_the_data_are_answered_from_a_description(api, question,
     assert body["type"] == "answer" and tools_used(body) == ["describe_data"]
     facts = " ".join(body["evidence"]["key_facts"])
     assert "Air quality measurements" in facts and "Traffic counts" in facts
+
+
+@pytest.mark.parametrize("question, language, english", [
+    ("What is the EU PM2.5 daily limit?", "en", "What is the EU PM2.5 daily limit?"),
+    ("PM2.5 için EU günlük sınırı nedir?", "tr", "What is the EU PM2.5 daily limit?"),
+    ("PM2.5 için EU günlük sınırı nedir, 2030’da ne değişiyor?", "tr",
+     "What is the EU daily limit for PM2.5, and what changes in 2030?"),
+])
+def test_standards_question_runs_without_sensor_or_period(api, question, language, english):
+    c, outputs, _ = api
+    outputs[question] = {"language": language, "english": english, "intent": "standards",
+                         "pollutants": ["pm25"], "evidence": {"pollutant": "PM2.5"}}
+    body = post(c, question)
+    assert body["type"] == "answer" and tools_used(body) == ["get_air_quality_standards"]
+    assert body["evidence"]["references"][0]["status"] == "bundled"
+    assert body["evidence"]["sources"] == [] and "period" not in body["settled"]
+    assert body["language"] == language and "2030" in body["answer"]
+
+
+def test_standards_question_recovers_omitted_pollutant_and_misclassified_intent(api):
+    c, outputs, _ = api
+    question = "PM2.5 için EU günlük sınırı nedir, 2030’da ne değişiyor?"
+    outputs[question] = {"language": "tr", "english": "What is the EU daily PM2.5 limit and what changes in 2030?",
+                         "intent": "compare", "ranks_sensors": True}
+    body = post(c, question)
+    assert body["type"] == "answer" and tools_used(body) == ["get_air_quality_standards"]
+    assert body["settled"]["pollutant"] == "PM2.5" and "period" not in body["settled"]
 
 
 def test_an_off_topic_question_is_declined_politely_without_a_clarifying_question(api):

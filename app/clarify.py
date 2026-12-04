@@ -328,8 +328,8 @@ def period_problem(period: Period, scope: DataScope | None) -> PeriodProblem | N
     return None
 
 
-Intent = Literal["inventory", "compare", "single", "quality", "traffic", "places", "overview", "about_data"]
-NO_DETAILS = ("inventory", "places", "about_data")  # answered without a period, pollutant or sensor
+Intent = Literal["inventory", "compare", "single", "quality", "traffic", "places", "overview", "about_data", "standards"]
+NO_DETAILS = ("inventory", "places", "about_data", "standards")  # answered without a period, pollutant or sensor
 
 
 class Frame(BaseModel):
@@ -438,6 +438,8 @@ class Frame(BaseModel):
         if self.intent in ("overview", "about_data"):
             settled.append("Kind of request: " + ("general overview of the air" if self.intent == "overview"
                                                   else "a question about the data itself"))
+        if self.intent == "standards":
+            settled.append("Kind of request: official air quality standards and reference sources; no sensor analysis")
         if settled:
             lines += ["", "Details the user has settled (use exactly these, do not ask about them again):"]
             lines += [f"- {s}" for s in settled]

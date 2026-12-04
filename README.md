@@ -132,6 +132,35 @@ Sources, cache status, charts, and warnings are recorded by the code. Fetch time
 | `describe_places` | Districts, settlements, streets, and bike-hire stations. |
 | `air_overview` | Answers broad questions ("How is the air?", jogging, a briefing) across all sensors for PM10 and PM2.5, and says what it assumed. Sensors with readings in under 25% of the hours are listed apart; if every sensor is that thin, it gives no average and says there are too few readings. |
 | `describe_data` | Answers questions about the datasets: fields, units, source, time range and updates (`knowledge/data_catalogue.json` plus live counts). |
+| `get_air_quality_standards` | Retrieves official EU reference values and the WHO guidelines shown by the European Commission via Tavily. Keeps current and 2030 standards separate and shows the reference link and retrieval date. No sensor or measurement period required. |
+
+### Official standards via Tavily
+
+Set `TAVILY_API_KEY` in `.env` and restart the server. The existing `httpx` dependency calls the Tavily API;
+no MCP server or extra SDK installation is needed. Try:
+
+- `What is the EU daily PM2.5 limit, and what changes in 2030?`
+- `How do EU and WHO reference values for PM10 differ?`
+- `PM2.5 için EU sınırları ve WHO rehber değerleri neler?`
+
+The reference tool extracts the known European Commission standards page. If extraction is unavailable, it
+searches only `environment.ec.europa.eu` and accepts only that same official page, with complete tables.
+Search snippets and generated search answers are never used as thresholds. Only parsed numeric fields reach
+the agent; raw web text is not given to the model. EU legal limits/targets and WHO health guidelines remain
+separate, as do annual, daily and hourly values.
+
+Successful retrievals are cached for one week (`STANDARDS_CACHE_TTL_SECONDS=604800`) under
+`.cache/ds2/references/`. A failed refresh uses the last saved web reference and preserves its original date.
+Without a saved reference, the tool uses the bundled EU values and says live verification was unavailable;
+it does not invent WHO values. `TAVILY_TIMEOUT_SECONDS=8` bounds each API request (at most two per refresh).
+The reference source, retrieval date and live/saved/fallback status appear below the answer, separately from
+DS2 measurement sources. The API key is never included in evidence or cache files.
+
+**Sensor limit calculations continue to use `knowledge/air_quality_limits.json`.** Web retrieval does not
+silently change those thresholds. The tool reports differences between fetched values and the daily/hourly
+threshold values used for calculations. A reference lookup provides context, not a new compliance calculation;
+WHO exceedance counts are not computed. Review a changed official reference before updating the bundled file.
+Tavily is optional: an unavailable service or missing key does not affect health/readiness or ordinary sensor queries.
 
 Requests unrelated to the pilot are declined politely without reading any data. A message that the model provider's content filter blocks also gets a polite refusal instead of an error, and is not retried.
 

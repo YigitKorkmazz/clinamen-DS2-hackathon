@@ -29,6 +29,7 @@ from app.provenance import ChartSeries, ChartSpec, Evidence
 from app.repository import AirQualityRepository, District, Sensor, TrafficCounter, fold, normalize_pollutant
 from app.timeutil import cet_date, day_end, day_start
 from app.tool_args import ToolError, clean, clean_ids
+from app.standards import reference_result
 
 HOURLY_CHART_MAX_DAYS = 2
 MAX_CHART_SENSORS = 8  # presentation only: comparisons always include every sensor
@@ -97,6 +98,23 @@ class AirQualityTools(OverviewTools, ContextTools):
         self.question_dates = (dates[0], dates[-1]) if dates else None
 
     # ---- tools --------------------------------------------------------------
+
+    def get_air_quality_standards(self, pollutant: str | None = None) -> dict[str, Any]:
+        if self.frame and self.frame.intent == "standards":
+            keys = self.frame.pollutants or list(self.limits["pollutants"])
+        else:
+            try:
+                keys = [self._pollutant(pollutant)] if pollutant else list(self.limits["pollutants"])
+            except ToolError as exc:
+                return {"error": str(exc)}
+        return self._run("get_air_quality_standards", {"pollutants": keys}, self._standards, keys)
+
+    def _standards(self, keys: list[str]) -> dict[str, Any]:
+        result = reference_result(self.settings, keys)
+        if result["reference"] not in self.evidence.references:
+            self.evidence.references.append(result["reference"])
+        self._facts(result["facts"])
+        return result
 
     def find_sensors(self, pollutant: str | None = None, place: str | None = None) -> dict[str, Any]:
         pollutant, place = clean(pollutant), clean(place)
@@ -214,6 +232,8 @@ class AirQualityTools(OverviewTools, ContextTools):
             return {"error": "The user only asked which sensors exist. Use find_sensors and answer; no measurements are needed."}
         if f.intent == "about_data":
             return {"error": "The user asked about the data itself. Use describe_data and answer."}
+        if f.intent == "standards":
+            return {"error": "The user asked about official standards. Use get_air_quality_standards; no sensor analysis is needed."}
         if f.intent == "overview" and tool != "check_traffic":
             return {"error": "The user asked a general question about the air. Use air_overview and answer."}
         if tool == "compare_sensors" and f.intent == "single" and len(f.sensors) == 1:
@@ -937,7 +957,8 @@ class AirQualityTools(OverviewTools, ContextTools):
         self.evidence.tool_calls.append({"tool": name, "args": {k: v for k, v in args.items() if v is not None}})
         try:
             result = fn(*fn_args)
-            if name != "find_sensors":
+            if name != "find_sensors" and (name != "get_air_quality_standards"
+                                            or self.frame is not None and self.frame.intent == "standards"):
                 self.analysis_ran = True
             return self._with_unit_caveat(result)
         except ToolError as exc:
@@ -949,7 +970,8 @@ class AirQualityTools(OverviewTools, ContextTools):
     def _with_unit_caveat(self, result: Any) -> Any:
         """Until the pilot confirms the units, a limit result is only as good as the µg/m³ assumption: say so
         next to every result that judges a limit, so it is never presented as a settled compliance finding."""
-        if self.limits.get("units_confirmed", True) or not isinstance(result, dict) or "error" in result:
+        if (self.limits.get("units_confirmed", True) or not isinstance(result, dict) or "error" in result
+                or "reference" in result):  # reference units are stated; only sensor units are assumed
             return result
         facts = result.get("facts") or []
         if not any(LIMIT_WORDS.search(f) for f in facts if isinstance(f, str)):

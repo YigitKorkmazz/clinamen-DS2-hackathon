@@ -407,6 +407,14 @@ _UI_EL_RO = {
 for _key, (_el, _ro) in _UI_EL_RO.items():
     _UI[_key].update(el=_el, ro=_ro)
 
+_UI["get_air_quality_standards"] = {
+    "en": "Checking official air quality standards", "sl": "Preverjam uradne standarde kakovosti zraka",
+    "hu": "Hivatalos levegőminőségi előírások ellenőrzése", "de": "Offizielle Luftqualitätsstandards prüfen",
+    "it": "Verifica degli standard ufficiali di qualità dell'aria", "fr": "Vérification des normes officielles de qualité de l'air",
+    "tr": "Resmî hava kalitesi standartları kontrol ediliyor", "el": "Έλεγχος επίσημων προτύπων ποιότητας αέρα",
+    "ro": "Verificarea standardelor oficiale de calitate a aerului",
+}
+
 
 def ui_text(language: str | None, key: str, **values: str) -> str:
     """Server-written text in the page/answer language; English when the language or the key is unknown

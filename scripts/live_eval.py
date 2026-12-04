@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.answer_check import BACK_REFERENCE, CLAIMS_INCOMPLETE, INCOMPLETE_WORDS, fold  # noqa: E402
+from app.answer_check import BACK_REFERENCE, CLAIMS_INCOMPLETE, PARTLY_WORDS, fold  # noqa: E402
 
 
 def avg_not_next_to_limit(avg, limit):
@@ -29,7 +29,7 @@ def avg_not_next_to_limit(avg, limit):
         has = lambda x, v: re.search(rf"(?<![\d.,]){re.escape(v).replace('\\.', '[.,]')}(?![\d])", x) is not None
         for i, x in enumerate(parts):
             if has(x, avg):
-                nxt = parts[i + 1] if i + 1 < len(parts) and re.match(BACK_REFERENCE, fold(parts[i + 1])) else ""
+                nxt = parts[i + 1] if i + 1 < len(parts) and re.match(BACK_REFERENCE['en'], fold(parts[i + 1])) else ""
                 if has(x, limit) or has(nxt, limit):
                     return False
         return True
@@ -37,7 +37,7 @@ def avg_not_next_to_limit(avg, limit):
 
 
 def not_called_incomplete(r):
-    return not any(w in fold(r["answer"]) for w in CLAIMS_INCOMPLETE)
+    return not any(w in fold(r["answer"]) for w in CLAIMS_INCOMPLETE['en'])
 
 
 def in_slovenian(r):
@@ -52,7 +52,8 @@ def in_slovenian(r):
 
 def mentions_incomplete(r):
     answer = fold(r["answer"])
-    return any(w in answer for w in (*INCOMPLETE_WORDS, "uncertain", "less certain", "low data completeness"))
+    return any(w in answer for w in (*PARTLY_WORDS['en'], "missing", "gap", "too few", "fewer",
+                                    "uncertain", "less certain", "low data completeness"))
 
 
 def period_is(start, end):

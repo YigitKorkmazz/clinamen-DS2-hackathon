@@ -912,6 +912,20 @@
     },
   };
 
+  const referenceLabels = {
+    en: ["Reference sources", "Retrieved", "Retrieved from the web", "Saved web reference", "Refresh unavailable; saved reference", "Bundled reference; no live verification"],
+    sl: ["Referenčni viri", "Pridobljeno", "Pridobljeno s spleta", "Shranjena spletna referenca", "Osvežitev ni na voljo; shranjena referenca", "Priložena referenca; brez sprotnega preverjanja"],
+    hu: ["Hivatkozási források", "Lekérve", "Internetről lekérve", "Mentett webes hivatkozás", "Frissítés nem érhető el; mentett hivatkozás", "Mellékelt referencia; élő ellenőrzés nélkül"],
+    de: ["Referenzquellen", "Abgerufen", "Aus dem Web abgerufen", "Gespeicherte Webreferenz", "Aktualisierung nicht verfügbar; gespeicherte Referenz", "Mitgelieferte Referenz; keine Live-Prüfung"],
+    it: ["Fonti di riferimento", "Recuperato", "Recuperato dal web", "Riferimento web salvato", "Aggiornamento non disponibile; riferimento salvato", "Riferimento incluso; nessuna verifica in tempo reale"],
+    fr: ["Sources de référence", "Récupéré", "Récupéré sur le web", "Référence web enregistrée", "Actualisation indisponible ; référence enregistrée", "Référence intégrée ; aucune vérification en direct"],
+    tr: ["Referans kaynakları", "Alınma tarihi", "Web’den alındı", "Kaydedilmiş web referansı", "Güncelleme yapılamadı; kayıtlı referans", "Yerel referans; canlı doğrulama yapılmadı"],
+    el: ["Πηγές αναφοράς", "Ανακτήθηκε", "Ανακτήθηκε από τον ιστό", "Αποθηκευμένη αναφορά ιστού", "Μη διαθέσιμη ενημέρωση· αποθηκευμένη αναφορά", "Ενσωματωμένη αναφορά· χωρίς ζωντανή επαλήθευση"],
+    ro: ["Surse de referință", "Preluat", "Preluat de pe web", "Referință web salvată", "Actualizare indisponibilă; referință salvată", "Referință inclusă; fără verificare în timp real"],
+  };
+  for (const code of LANGS) ["referenceSources", "referenceDate", "referenceLive", "referenceCache", "referenceStale", "referenceBundled"]
+    .forEach((key, index) => { STRINGS[code][key] = referenceLabels[code][index]; });
+
   let available = LANGS.slice(); // provisional until api/health answers
   let liveData = false; // the sample data's sensor ids do not fit the live catalogue
   let lang = "en";
@@ -1217,6 +1231,12 @@
     const datasets = [...new Map(ev.sources.map((s) => [s.dataset, s])).values()];
     const sourceSummary = datasets.length
       ? `<section class="answer-sources" aria-label="${esc(i18n("dataSources"))}"><h3>${esc(i18n("dataSources"))}</h3><ul>${datasets.map((s) => `<li>${esc(s.title || s.catalog_id || s.dataset)}</li>`).join("")}</ul></section>` : "";
+    const referenceRows = (ev.references || []).filter((r) => r.url === "https://environment.ec.europa.eu/topics/air/air-quality/eu-air-quality-standards_en");
+    const references = referenceRows.length ? `<section class="answer-sources"><h3>${esc(i18n("referenceSources"))}</h3><ul>${referenceRows.map((r) => {
+      const state = {live: "referenceLive", cache: "referenceCache", stale: "referenceStale", bundled: "referenceBundled"}[r.status] || "referenceBundled";
+      const date = r.checked_at ? ` · ${esc(i18n("referenceDate"))}: ${esc(String(r.checked_at).slice(0, 10))}` : "";
+      return `<li><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a><br><small>${esc(i18n(state))}${date}</small></li>`;
+    }).join("")}</ul></section>` : "";
     const parts = [];
     const choices = { ...turn.settled };
     if (!choices.period && ev.periods.length) choices.period = ev.periods.map((p) => `${p.start} → ${p.end}`).join("; ");
@@ -1238,7 +1258,7 @@
     if (ev.answer_checks && ev.answer_checks.length) parts.push(`<div class="ev-block"><h3>${esc(i18n("answerChecks"))}</h3><p class="fine">${esc(i18n("answerChecksNote"))}</p><ul class="facts">${ev.answer_checks.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
     if (ev.tool_calls.length) parts.push(`<div class="ev-block steps"><h3>${esc(i18n("agentSteps"))}</h3>${ev.tool_calls.map((t) => `<code>${esc(t.tool)}(${esc(JSON.stringify(t.args))})</code>`).join("")}</div>`);
     if (turn.steps?.length) parts.push(`<div class="ev-block"><h3>${esc(i18n("activity"))}</h3>${stepList(turn.steps)}</div>`);
-    return `<section class="answer-data" aria-label="${esc(i18n("dataBehind"))}">${sourceSummary}${summary}${charts}${map}
+    return `<section class="answer-data" aria-label="${esc(i18n("dataBehind"))}">${sourceSummary}${references}${summary}${charts}${map}
       <details class="answer-details"><summary>${icon.layers}${esc(i18n("detailsSummary", { n: datasets.length }))}</summary><div class="details-body">${parts.join("") || esc(i18n("noSources"))}</div></details></section>`;
   }
 
