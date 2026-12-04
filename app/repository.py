@@ -119,7 +119,8 @@ class Sensor:
             "lat": self.lat,
             "lon": self.lon,
             "pollutants": self.pollutants or "unknown",
-            **({"area_status": self.place_status} if self.place_status else {}),
+            **({"area_status": self.place_status, "area_source": "organisers' materials, not the data"}
+               if self.place_status else {}),
             **({"last_reading": cet_date(self.last_reading).isoformat()} if self.last_reading else {}),
             **({"minutes_between_readings": self.interval_minutes} if self.interval_minutes else {}),
         }

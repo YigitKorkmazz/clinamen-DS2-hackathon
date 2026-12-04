@@ -38,6 +38,12 @@
         "Compare NO2 across all sensors between 2026-11-08 and 2026-11-14",
         "Where was the air worst in the most recent week?",
       ],
+      suggestionsLive: [
+        "Which sensor had the highest PM10 in the most recent week?",
+        "Which sensors have data problems?",
+        "How busy was the traffic from 2026-10-26 to 2026-11-01?",
+        "Which bike stations are in Murska Sobota?",
+      ],
       inputLabel: "Your question",
       placeholder: "Ask about air quality…",
       placeholderChoose: "Choose an option above, or type your answer…",
@@ -129,6 +135,12 @@
         "Ali je bil zrak v kraju Rakičan v zadnjem času znotraj mejnih vrednosti EU?",
         "Primerjajte vrednosti NO2 na vseh senzorjih med 2026-11-08 in 2026-11-14",
         "Kje je bil zrak v zadnjem tednu najslabši?",
+      ],
+      suggestionsLive: [
+        "Kateri senzor je v zadnjem tednu izmeril najvišjo vrednost PM10?",
+        "Pri katerih senzorjih so težave s podatki?",
+        "Kako gost je bil promet od 2026-10-26 do 2026-11-01?",
+        "Katere postaje za izposojo koles so v Murski Soboti?",
       ],
       inputLabel: "Vaše vprašanje",
       placeholder: "Vprašajte o kakovosti zraka…",
@@ -233,6 +245,12 @@
         "Hasonlítsa össze az összes szenzor NO2-értékeit 2026-11-08 és 2026-11-14 között",
         "Hol volt a legrosszabb a levegő a legutóbbi héten?",
       ],
+      suggestionsLive: [
+        "Melyik szenzor mérte a legmagasabb PM10-értéket a legutóbbi héten?",
+        "Mely szenzoroknál vannak adatproblémák?",
+        "Mekkora volt a forgalom 2026-10-26 és 2026-11-01 között?",
+        "Milyen kerékpárkölcsönző állomások vannak Muraszombatban?",
+      ],
       inputLabel: "Az Ön kérdése",
       placeholder: "Kérdezzen a levegőminőségről…",
       placeholderChoose: "Válasszon egy lehetőséget fent, vagy írja be a válaszát…",
@@ -321,6 +339,12 @@
         "Lag die Luft in Rakičan zuletzt innerhalb der EU-Grenzwerte?",
         "Vergleichen Sie NO2 an allen Sensoren zwischen 2026-11-08 und 2026-11-14",
         "Wo war die Luft in der letzten Woche am schlechtesten?",
+      ],
+      suggestionsLive: [
+        "Welcher Sensor hatte in der letzten Woche den höchsten PM10-Wert?",
+        "Bei welchen Sensoren gibt es Datenprobleme?",
+        "Wie stark war der Verkehr von 2026-10-26 bis 2026-11-01?",
+        "Welche Fahrradverleihstationen gibt es in Murska Sobota?",
       ],
       inputLabel: "Ihre Frage",
       placeholder: "Fragen Sie zur Luftqualität…",
@@ -414,6 +438,12 @@
         "Confronta l'NO2 di tutti i sensori tra il 2026-11-08 e il 2026-11-14",
         "Dove è stata peggiore l'aria nella settimana più recente?",
       ],
+      suggestionsLive: [
+        "Quale sensore ha registrato il valore di PM10 più alto nella settimana più recente?",
+        "Quali sensori hanno problemi nei dati?",
+        "Quanto era intenso il traffico dal 2026-10-26 al 2026-11-01?",
+        "Quali stazioni di bike sharing ci sono a Murska Sobota?",
+      ],
       inputLabel: "La sua domanda",
       placeholder: "Una domanda sulla qualità dell'aria…",
       placeholderChoose: "Scelga un'opzione qui sopra o scriva la risposta…",
@@ -505,6 +535,12 @@
         "L'air à Rakičan est-il resté récemment dans les limites de l'UE ?",
         "Comparez le NO2 de tous les capteurs entre le 2026-11-08 et le 2026-11-14",
         "Où l'air était-il le plus pollué au cours de la semaine la plus récente ?",
+      ],
+      suggestionsLive: [
+        "Quel capteur a mesuré le PM10 le plus élevé au cours de la semaine la plus récente ?",
+        "Quels capteurs ont des problèmes de données ?",
+        "Quelle a été l'intensité du trafic du 2026-10-26 au 2026-11-01 ?",
+        "Quelles stations de vélos en libre-service y a-t-il à Murska Sobota ?",
       ],
       inputLabel: "Votre question",
       placeholder: "Posez une question sur la qualité de l'air…",
@@ -600,6 +636,12 @@
         "Tüm sensörlerdeki NO2 değerlerini 2026-11-08 ile 2026-11-14 arasında karşılaştırın",
         "En son haftada hava en çok nerede kirliydi?",
       ],
+      suggestionsLive: [
+        "En son haftada en yüksek PM10 değerini hangi sensör ölçtü?",
+        "Hangi sensörlerde veri sorunu var?",
+        "2026-10-26 ile 2026-11-01 arasında trafik ne kadar yoğundu?",
+        "Murska Sobota'da hangi bisiklet kiralama istasyonları var?",
+      ],
       inputLabel: "Sorunuz",
       placeholder: "Hava kalitesi hakkında sorun…",
       placeholderChoose: "Yukarıdan bir seçenek seçin veya cevabınızı yazın…",
@@ -688,6 +730,12 @@
         "Ήταν πρόσφατα ο αέρας στη Rakičan εντός των ορίων της ΕΕ;",
         "Συγκρίνετε το NO2 σε όλους τους αισθητήρες από 2026-11-08 έως 2026-11-14",
         "Πού ήταν χειρότερος ο αέρας την πιο πρόσφατη εβδομάδα;",
+      ],
+      suggestionsLive: [
+        "Ποιος αισθητήρας είχε το υψηλότερο PM10 την πιο πρόσφατη εβδομάδα;",
+        "Ποιοι αισθητήρες έχουν προβλήματα στα δεδομένα;",
+        "Πόση ήταν η κυκλοφορία από 2026-10-26 έως 2026-11-01;",
+        "Ποιοι σταθμοί ενοικίασης ποδηλάτων υπάρχουν στη Murska Sobota;",
       ],
       inputLabel: "Η ερώτησή σας",
       placeholder: "Ρωτήστε για την ποιότητα του αέρα…",
@@ -781,6 +829,12 @@
         "Comparați NO2 la toți senzorii între 2026-11-08 și 2026-11-14",
         "Unde a fost aerul cel mai poluat în cea mai recentă săptămână?",
       ],
+      suggestionsLive: [
+        "Care senzor a avut cel mai mare PM10 în cea mai recentă săptămână?",
+        "Ce senzori au probleme cu datele?",
+        "Cât de aglomerat a fost traficul de la 2026-10-26 până la 2026-11-01?",
+        "Ce stații de închiriere de biciclete există în Murska Sobota?",
+      ],
       inputLabel: "Întrebarea dumneavoastră",
       placeholder: "Întrebați despre calitatea aerului…",
       placeholderChoose: "Alegeți o opțiune de mai sus sau scrieți răspunsul…",
@@ -859,6 +913,7 @@
   };
 
   let available = LANGS.slice(); // provisional until api/health answers
+  let liveData = false; // live data without a sensor list: the sample data's example questions do not fit it
   let lang = "en";
   const pluralRules = {};
   function plural(n) {
@@ -905,7 +960,7 @@
     const names = languageList();
     const intro = !names ? i18n("ledeAny") : available.length > 1 ? i18n("ledeMany", { languages: names }) : i18n("ledeOne", { language: names });
     $("lede").textContent = `${intro} ${i18n("ledeTail")}`;
-    $("suggestions").innerHTML = i18n("suggestions").map((q) => `<button type="button">${esc(q)}</button>`).join("");
+    $("suggestions").innerHTML = i18n(liveData ? "suggestionsLive" : "suggestions").map((q) => `<button type="button">${esc(q)}</button>`).join("");
   }
 
   function buildPicker() {
@@ -925,6 +980,7 @@
   const ready = fetch("api/health")
     .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
     .then((health) => {
+      liveData = health.data_mode === "connector" && !(health.configured_datasets || []).includes("air_sensors");
       const list = Array.isArray(health.languages) ? [...new Set(health.languages)].filter((code) => LANGS.includes(code)) : [];
       return list.length ? list : ["en"];
     })

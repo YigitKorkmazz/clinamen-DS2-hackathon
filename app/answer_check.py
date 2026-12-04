@@ -696,6 +696,8 @@ def check_answer(
         if not isinstance(r, dict) or not _ranking_rows(r):
             continue
         order = [row.get("sensor_name") or row.get("sensor_id") for row in _ranking_rows(r)]
+        if r.get("rows_shown"):  # a shortened ranking ends with the lowest sensor, which answers often name early
+            order = order[:-1]
         found = sorted((answer.find(n), n) for n in order if n and answer.find(n) >= 0)
         mentioned = [n for _, n in found]
         if len(mentioned) >= 3 and mentioned != [n for n in order if n in mentioned]:

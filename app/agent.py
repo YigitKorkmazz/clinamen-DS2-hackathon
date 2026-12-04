@@ -46,7 +46,8 @@ How to work:
   tell, and mention the latest week that has traffic counts.
 - compare_districts status no_sensor_can_be_placed_in_a_district = say the data does not give sensor positions, so
   districts cannot be compared, and offer to compare sensors. Never place a sensor in a district yourself.
-- An area marked unconfirmed is not from the data: call it unconfirmed whenever you use it.
+- An area marked unconfirmed is not from the data: call it unconfirmed whenever you use it, and never say the
+  data names it.
 - Faulty readings listed in a result were handled by the system. If they matter to the answer, say in one short
   sentence what was removed or doubtful.
 - Bike-hire stations: the data lists names and number of slots only, never how many bikes are available.
@@ -90,6 +91,8 @@ How to answer:
   Base your answer on them and keep their meaning exactly: which value is a period average,
   which is a single hourly value, which limit is in force now and which only from 2030.
 - A period average is never compared with a daily limit; only the daily checks in the facts are.
+- If the facts say a limit in force now was exceeded, say on how many days or hours, also when the question was
+  only about an average or about which sensor was highest.
 - If there are no readings, say there is no data. Never call a missing value 0.
 - Mention data gaps or incomplete comparisons. Do not hide them.
 - Answer in the language of the user's question (English if unsure). Start with the direct answer in one or two
@@ -368,7 +371,8 @@ def describe_places(ctx: RunContext[AgentDeps], place: str | None = None) -> dic
     """City districts, settlements, streets and bike-hire stations, and which air sensors have a known place.
 
     Args:
-        place: Optional name of a district, settlement, street or bike station. Omit for an overview.
+        place: Optional proper name of a district, settlement, street, town or bike station, never a kind of thing
+            such as "bike stations". For the bike stations of a town, give the town's name. Omit for an overview.
     """
     return _call_tool(ctx, "describe_places", ctx.deps.tools.describe_places, place)
 

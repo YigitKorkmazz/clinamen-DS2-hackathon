@@ -7,6 +7,7 @@ the user when the model cannot produce an answer that passes the checks.
 """
 
 import math
+import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from statistics import mean
@@ -26,6 +27,9 @@ FAULTY_SHARE = 0.05
 MAX_LISTED = 15
 PROBLEM_SENSORS = 10
 WEEKEND = (5, 6)
+# A 'place' made only of these names a kind of thing ('bike stations'), not somewhere or one station.
+KIND_WORDS = frozenset("bike bikes bicycle bicycles hire rental sharing share docking dock station stations "
+                       "street streets settlement settlements district districts".split())
 
 
 class ContextTools:
@@ -455,6 +459,8 @@ class ContextTools:
         if not any((districts, settlements, streets, stations)):
             raise ToolError("None of the place datasets could be read.")
         placed = [s for s in sensors if s.area]
+        if place and all(word in KIND_WORDS for word in re.findall(r"\w+", fold(place))):
+            place = None  # otherwise 'bike' would find only the station called "Bike Center"
         notes = {"bike_availability": "not_in_the_data (only the station names and number of slots)",
                  "coordinates": "no coordinates for sensors, traffic counters or bike stations"}
         if place:

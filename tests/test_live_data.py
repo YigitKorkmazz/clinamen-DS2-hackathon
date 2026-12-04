@@ -52,7 +52,7 @@ def air_rows():
         for rank, sensor in enumerate([*FULL_SENSORS, HALF_SENSOR, THIN_SENSOR]):
             if (sensor == HALF_SENSOR and i % 2) or (sensor == THIN_SENSOR and i % 20):
                 continue
-            level = 90.0 if sensor == THIN_SENSOR else 10.0 + rank + (t.hour % 5)
+            level = 90.0 if sensor == THIN_SENSOR else 60.0 if sensor == 5637 else 10.0 + rank + (t.hour % 5)
             rows.append(reading(t, sensor, level, level / 2))
     faults = {FAULT_TIME: (65535.0, 65535.0, 65535.0), FAULT_TIME + timedelta(hours=1): (0.0, 0.0, 0.0),
               FAULT_TIME + timedelta(hours=2): (5.0, 9.0, 1.0)}
@@ -80,7 +80,8 @@ LISTS = {
     "streets": [{"id": 25, "naziv": "Cvetna ulica", "naselje": "Bakovci"},
                 {"id": 26, "naziv": "Slovenska ulica", "naselje": "Murska Sobota"}],
     "bike_stations": [{"id": "1", "name": "Murska Sobota - Park", "totalSlotNumber": 10},
-                      {"id": "2", "name": "MURSKA SOBOTA - Kolodvor", "totalSlotNumber": 8}],
+                      {"id": "2", "name": "MURSKA SOBOTA - Kolodvor", "totalSlotNumber": 8},
+                      {"id": "3", "name": "Moravske Toplice - Bike Center", "totalSlotNumber": 10}],
 }
 SQUARE = {"type": "MultiPolygon", "coordinates": [[[[16.16, 46.65], [16.17, 46.65], [16.17, 46.66],
                                                     [16.16, 46.66], [16.16, 46.65]]]]}
@@ -155,6 +156,8 @@ def test_sensor_list_comes_from_the_measurements(live):
     by_id = {s.id: s for s in scope.sensors}
     assert set(by_id) == {str(i) for i in [*FULL_SENSORS, HALF_SENSOR, THIN_SENSOR, SILENT_SENSOR]}
     assert by_id["5416"].area == "Markišavci" and by_id["5416"].place_status == "unconfirmed"
+    assert "not the data" in by_id["5416"].public()["area_source"]
+    assert live[0]().find_sensors()["sensors_listed"] == len(by_id)
     assert by_id["5416"].pollutants == ["pm10", "pm25", "pm1"] and by_id["5416"].interval_minutes == 60
     assert scope.sensors[-1].id == "5605" and by_id["5605"].last_reading.date() == date(2026, 2, 21)
     assert repo.sensors_are_derived
@@ -177,6 +180,19 @@ def test_comparison_leaves_out_silent_and_barely_reporting_sensors(live):
     assert "Sensor 5605" in text and "Sensor 5421" in text
     assert out["rows_shown"] == "leading rows and the last one" and out["sensors_ranked"] == 12  # 11 full sensors and the half-complete one
     assert len(out["ranking_by_period_average"]) == 6  # the model gets the leading sensors; the page gets all of them
+    assert any("exceeded at Sensor" in f for f in out["facts"])  # a breached limit is among the model's facts
+
+    names = [row["sensor_name"] for row in out["ranking_by_period_average"]]
+    history = [ModelRequest(parts=[UserPromptPart("Rank them")]),
+               ModelResponse(parts=[ToolCallPart("compare_sensors", {})]),
+               ModelRequest(parts=[ToolReturnPart("compare_sensors", out, tool_call_id="t")])]
+
+    def order_problem(*listed):
+        found = check_answer("; ".join(listed), "Rank them", history, [{"tool": "compare_sensors", "args": {}}])
+        return any(getattr(p, "code", "") == "order" for p in found)
+
+    assert not order_problem(names[0], names[-1], names[1], names[2])  # 'highest ..., lowest ...' first
+    assert order_problem(names[2], names[1], names[0])
 
 
 # ---- traffic without counter positions ---------------------------------------------------------
@@ -249,9 +265,11 @@ def test_places_answer_from_the_reference_datasets(live):
     street = tools().describe_places("Cvetna ulica")
     assert street["streets"] == [{"name": "Cvetna ulica", "settlement": "Bakovci"}]
     overview = tools().describe_places()
-    assert overview["bike_stations_by_municipality"] == {"Murska Sobota": 2}
+    assert overview["bike_stations_by_municipality"] == {"Murska Sobota": 2, "Moravske Toplice": 1}
     assert overview["districts"][0]["area_km2"] > 0
     assert tools().describe_places("Atlantis")["status"] == "not_found"
+    kind = tools().describe_places("bike")  # a kind of thing, not the station called "Bike Center"
+    assert kind["bike_stations_total"] == 3 and "asked_about" not in kind
 
 
 def test_districts_cannot_be_ranked_without_sensor_positions(live):

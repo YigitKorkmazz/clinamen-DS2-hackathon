@@ -4,6 +4,7 @@
 """
 
 import logging
+import threading
 import uuid
 import asyncio
 import json
@@ -98,6 +99,15 @@ class ResetRequest(BaseModel):
     session_id: str
 
 
+def warm_up(repo: AirQualityRepository) -> None:
+    """Read the sensor list and the data's time range once at start-up. On the live data this takes
+    several requests, which the first question would otherwise wait for."""
+    try:
+        DataScope.load(repo)
+    except Exception as exc:  # noqa: BLE001 - the first question tries again and reports the problem
+        log.warning("data not loaded at start-up: %s", type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -120,6 +130,8 @@ async def lifespan(app: FastAPI):
         log.error("language model not available: %s", app.state.model_error)
     app.state.limiter = RateLimiter(settings.rate_limit_per_minute)
     app.state.sessions: dict[str, Session] = {}
+    if settings.data_mode == "connector":
+        threading.Thread(target=warm_up, args=(app.state.repo,), daemon=True).start()
     yield
     client.close()
 

@@ -289,7 +289,7 @@ class AirQualityTools(ContextTools):
             notes.append("This list is derived from the measurements: the data has no sensor names or coordinates. "
                          "An area marked unconfirmed comes from the organisers' materials, not from the data.")
         listed = [{**s.public(), **({"district": districts[s.id]} if s.id in districts else {})} for s in sensors]
-        return {"sensors": listed, "notes": notes}
+        return {"sensors": listed, "sensors_listed": len(listed), "notes": notes}
 
     def _summarize(self, sensor_id, pollutant, start_date, end_date, weeks_back) -> dict[str, Any]:
         key = self._pollutant(pollutant)
@@ -457,6 +457,11 @@ class AirQualityTools(ContextTools):
         facts = [f"Ranking of {len(rows)} sensors by {measure}, {info['name']}, {span}. Leading: "
                  + "; ".join(f"{i}. {r['sensor_name']} {value(r)} {info['unit']}" for i, r in enumerate(rows[:LEADING_ROWS], 1))
                  + f". Last: {len(rows)}. {rows[-1]['sensor_name']} {value(rows[-1])} {info['unit']}."]
+        for entry in across.values():
+            if entry["in_force"] == "now" and entry["sensors_above"]:
+                above = "; ".join(f"{r['sensor_name']} on {r[unit]} {unit.removesuffix('_above')}"
+                                  for r in entry["sensors_above"] for unit in ("days_above", "hours_above") if unit in r)
+                facts.append(f"{entry['rule']}: exceeded at {above}.")
         if not ranking["comparison_is_complete"]:
             weak = ranking["sensors_with_low_completeness"] + ranking["sensors_without_data"]
             names = {r["sensor_id"]: r["sensor_name"] for r in rows}
