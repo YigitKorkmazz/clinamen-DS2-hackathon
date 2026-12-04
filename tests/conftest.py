@@ -17,6 +17,7 @@ def isolate_dataset_credentials(monkeypatch):
     for key in DATASETS:
         for suffix in ("URL", "TOKEN"):
             monkeypatch.setenv(f"DS2_{key.upper()}_{suffix}", "")
+    monkeypatch.setenv("TAVILY_API_KEY", "")  # offline tests must never spend a private API key's credits
 
 
 @pytest.fixture(autouse=True)

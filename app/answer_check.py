@@ -838,6 +838,8 @@ def requested_pollutants(question: str) -> set[str]:
 def used_pollutants(tool_calls: list[dict[str, Any]]) -> set[str]:
     used = set()
     for call in tool_calls:
+        if call.get("tool") == "get_air_quality_standards":
+            continue  # a reference lookup does not satisfy a request to analyse measurements
         p = call.get("args", {}).get("pollutant")
         if p and normalize_pollutant(str(p)):
             used.add(normalize_pollutant(str(p)))
@@ -884,7 +886,7 @@ def check_answer(
 
     # 0. a tool call written as text instead of made
     if re.search(r'"(name|parameters|arguments)"\s*:', answer) or re.search(r"\b(compare_sensors|summarize_air_quality|find_sensors|check_traffic|compare_districts"
-                                                                           r"|check_data_quality|summarize_traffic|describe_places|air_overview|describe_data|ask_user)\b", answer):
+                                                                           r"|check_data_quality|summarize_traffic|describe_places|air_overview|describe_data|get_air_quality_standards|ask_user)\b", answer):
         problems.append(Problem("tool_as_text", "You wrote a tool call as text. Call the tool instead, then answer in plain words."))
 
     # 1. numbers must come from the data or the question
@@ -1098,7 +1100,9 @@ def check_answer(
     daily = any(w in spaced for w in DAILY_WORDS)
     # "25 November" is a day, not the limit; "25 µg" is always the limit
     limit = LIMIT_25.search(answer) or re.search(r"(?<![\d.,])25(?![\d.,]*\d)", DAY_OF_MONTH.sub(" ", _plain(text)))
-    if "pm25" in used_pollutants(tool_calls) and daily and limit and "2030" not in answer:
+    reference_pollutants = {p for call in tool_calls if call.get("tool") == "get_air_quality_standards"
+                            for p in call.get("args", {}).get("pollutants", [])}
+    if "pm25" in (used_pollutants(tool_calls) | reference_pollutants) and daily and limit and "2030" not in answer:
         problems.append(Problem("pm25_2030",
             "For PM2.5 the 25 µg/m³ daily limit only applies from 2030; no daily PM2.5 limit is in force now."
             " Say that explicitly."))

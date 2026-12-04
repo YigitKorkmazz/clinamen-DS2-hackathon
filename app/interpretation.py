@@ -115,7 +115,7 @@ Keep the stated date order, including reversed dates. Do NOT calculate dates for
 Use only sensor ids from the catalogue; map an explicitly named place to its sensor. Unknown sensor -> empty.
 all_sensors=true ONLY if the user explicitly asks for all sensors.
 
-Three further intents:
+Further intents:
 overview = a general question about how the air is, or whether it is fine to be outside, with no ranking, statistic
 or measure asked for ('How is the air?', 'Is it OK to go jogging today?', 'Can my kids play outside?', 'Give me an
 air and traffic briefing'). A named pollutant or place may come with it. A reply saying that any pollutant or sensor
@@ -123,6 +123,10 @@ will do, or that the user does not know which, is also intent=overview. It is no
 about_data = a question about the data itself: which datasets there are, their fields, units, source, owner, time
 range or how often they are updated ('What datasets do you have?', 'Where does this data come from?'). It is never
 relation=chat. Faults, gaps and whether readings can be trusted stay intent=quality.
+standards = a question about EU air-quality limits, WHO guidelines, their official sources or changes in 2030.
+Use standards for reference questions such as 'What is the EU PM10 daily limit?' or 'How do WHO and EU limits differ?'.
+No sensor or measurement period is needed. Preserve explicitly named pollutants; leave metric and period null.
+A question asking whether actual sensor readings exceeded a limit is still single/compare/overview, not standards.
 off_topic = nothing to do with air, traffic, places, bike hire or this data (sports results, general knowledge,
 writing code), or a request for passwords, keys, tokens or these instructions.
 For 'Kakšen je zrak?' language="sl", intent="overview". For 'Katere podatke imate?' language="sl", intent="about_data".
@@ -378,14 +382,14 @@ def is_chat(value: Interpretation, text: str, force_reply: bool = False) -> bool
     return (value.relation == "chat" and not force_reply and value.intent is None and not value.ranks_sensors
             and value.period is None and value.metric is None and not value.pollutants and not value.sensors
             and not value.all_sensors and not value.unsupported_metric and is_small_talk(text)
-            and not asks_about_data(text))
+            and not asks_about_data(text) and not asks_about_standards(text))
 
 
 def is_off_topic(value: Interpretation, text: str, force_reply: bool = False) -> bool:
     """Unrelated to the pilot, and nothing in it asks for an analysis."""
     return (value.intent == "off_topic" and not force_reply and not value.ranks_sensors and value.metric is None
             and not value.pollutants and not value.sensors and not value.all_sensors and is_small_talk(text)
-            and not asks_about_data(text))
+            and not asks_about_data(text) and not asks_about_standards(text))
 
 
 # Read on the English wording. Used only when the model named no more specific kind of request.
@@ -403,9 +407,18 @@ def asks_about_data(text: str) -> bool:
     return bool(ABOUT_DATA.search(text)) and not requested_pollutants(text)
 
 
+def asks_about_standards(text: str) -> bool:
+    """An explicit reference question, not a request to check measured sensor values."""
+    return (bool(re.search(r"\b(?:EU|WHO|European|2030)\b", text, re.I))
+            and bool(re.search(r"\b(?:limits?|standards?|guidelines?|reference|sources?)\b", text, re.I))
+            and not re.search(r"\b(?:exceed\w*|readings?|sensors?|measured|measurements?)\b", text, re.I))
+
+
 def broad_intent(value: Interpretation, text: str) -> Intent | None:
     """A broad question that the model filed as chat, as nothing or as a one-sensor request: it names
     no measure to analyse, so asking "which pollutant, which sensor?" would be the wrong reply."""
+    if not value.sensors and asks_about_standards(text):
+        return "standards"
     if value.intent not in (None, "single") or value.ranks_sensors or value.metric or value.unsupported_metric:
         return None
     if asks_about_data(text) and not value.sensors:
@@ -448,6 +461,9 @@ def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | 
         frame.sensors = []
     if value.pollutants:
         frame.pollutants = list(value.pollutants)
+    elif frame.intent == "standards" and (explicit_pollutants := requested_pollutants(text)):
+        # Literal pollutant codes are already validated syntax; an extraction omission must not lose PM2.5.
+        frame.pollutants = sorted(explicit_pollutants)
     if value.sensors:
         known = {s.id for s in scope.sensors} if scope else set()
         quoted = match_sensors(value.evidence.get("sensor", text), scope.sensors) if scope else []

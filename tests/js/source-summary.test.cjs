@@ -19,4 +19,13 @@ assert.equal((html.match(/Bike stations &lt;safe&gt;/g) || []).length, 1, 'one v
 assert.doesNotMatch(html, /<safe>|air_sensors|city_districts/);
 assert.doesNotMatch(html, /fetched|2026-12-04|14:03/, 'the fetch time is not shown');
 assert.doesNotMatch(context.renderEvidence({evidence: {...evidence, sources: []}}), /class="answer-sources"/);
+const reference = {url: 'https://environment.ec.europa.eu/topics/air/air-quality/eu-air-quality-standards_en',
+  title: 'Official <reference>', status: 'stale', checked_at: '2026-12-04T14:03:00Z'};
+const refs = context.renderEvidence({evidence: {...evidence, sources: [], references: [reference]}, settled: {}});
+assert.match(refs, /Official &lt;reference&gt;/);
+assert.match(refs, /referenceStale/);
+assert.match(refs, /2026-12-04/);
+assert.match(refs, /rel="noopener noreferrer"/);
+const bad = context.renderEvidence({evidence: {...evidence, sources: [], references: [{...reference, url: 'javascript:alert(1)'}]}, settled: {}});
+assert.doesNotMatch(bad, /javascript:|Official &lt;reference&gt;/);
 console.log('source summaries contain only returned datasets, deduplicate requests and escape labels');

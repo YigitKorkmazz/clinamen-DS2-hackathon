@@ -1,4 +1,4 @@
-"""One Pydantic AI agent with ten tools. The model picks tools and explains
+"""One Pydantic AI agent with analysis and official-reference tools. The model picks tools and explains
 results; numbers, sources and timestamps come from the tools (see tools.py),
 and the final answer is checked against the tool results (answer_check.py).
 
@@ -29,6 +29,13 @@ from the DS2 data space. Users are not experts.
 
 How to work:
 - Always get numbers from the tools. Never invent, estimate or recalculate numbers yourself.
+- Use get_air_quality_standards for EU limits, WHO guidelines, changes in 2030 or the official source of a
+  threshold. These reference questions need no sensor or measurement period. Keep WHO recommendations separate
+  from EU legal standards, and daily values separate from annual ones. The tool retrieves an official reference
+  through Tavily, or clearly marks a saved/bundled fallback. Never claim a fresh web check for a fallback.
+  Web reference values do not change the thresholds used by the sensor calculation tools. If the tool reports
+  calculation_threshold_differences, explain the mismatch. Never use standards as sensor readings or invent
+  WHO exceedance counts. The reference link and retrieval date appear below the answer.
 - Use find_sensors to see which sensors exist and where they are. Use summarize_air_quality for
   one sensor and compare_sensors to compare several sensors.
 - Use check_traffic when the user asks whether traffic explains or caused the pollution ("Was it the
@@ -225,6 +232,8 @@ agent = Agent(
 @agent.instructions
 def data_context(ctx: RunContext[AgentDeps]) -> str:
     """Give the model the sensor list up front so small models need fewer tool hops."""
+    if ctx.deps.frame and ctx.deps.frame.intent == "standards":
+        return "This request is about official reference values. Use get_air_quality_standards; no sensor data is needed."
     try:
         sensors, _ = ctx.deps.tools.repo.sensors()
     except Exception:  # noqa: BLE001 - the tools will report the data problem properly
@@ -255,6 +264,10 @@ def validate_answer(ctx: RunContext[AgentDeps], output: str | Clarification) -> 
     if isinstance(output, Clarification):
         return output
     tools, frame = ctx.deps.tools, ctx.deps.frame
+    if frame is not None and frame.intent == "standards" and not any(
+        call["tool"] == "get_air_quality_standards" for call in tools.evidence.tool_calls
+    ):
+        raise ModelRetry("Call get_air_quality_standards before answering a reference question.")
     if frame is not None and not tools.analysis_ran:
         missing = sorted(tools.refused) or (frame.missing() if output.strip().endswith("?") else [])
         if missing:
@@ -262,7 +275,7 @@ def validate_answer(ctx: RunContext[AgentDeps], output: str | Clarification) -> 
                 f'A detail is missing ({", ".join(missing)}). Do not write the question as text and do not guess: '
                 f'call ask_user with slot "{missing[0]}".'
             )
-    air_free = frame is not None and frame.intent in ("inventory", "places", "traffic", "quality", "overview", "about_data")
+    air_free = frame is not None and frame.intent in ("inventory", "places", "traffic", "quality", "overview", "about_data", "standards")
     if frame is not None:
         question = frame.prompt(ctx.deps.scope, for_check=True)
     else:
@@ -302,6 +315,16 @@ def air_overview(
     """
     return _call_tool(ctx, "air_overview", ctx.deps.tools.air_overview,
                       sensor_ids, pollutants, start_date, end_date, weeks_before_latest, district)
+
+
+@agent.tool
+def get_air_quality_standards(ctx: RunContext[AgentDeps], pollutant: str | None = None) -> dict:
+    """Get sourced EU air-quality standards and WHO guidelines, with current/2030 distinctions.
+
+    Args:
+        pollutant: Optional pollutant code: pm10, pm25, no2, o3 or pm1. Omit for all supported pollutants.
+    """
+    return _call_tool(ctx, "get_air_quality_standards", ctx.deps.tools.get_air_quality_standards, pollutant)
 
 
 @agent.tool

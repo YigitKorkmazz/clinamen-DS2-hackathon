@@ -42,6 +42,7 @@ class Evidence(BaseModel):
     """Collected by the tools during one agent run."""
 
     sources: list[SourceRecord] = Field(default_factory=list)
+    references: list[dict[str, Any]] = Field(default_factory=list)  # web standards, separate from DS2 measurements
     sensors: list[dict[str, Any]] = Field(default_factory=list)
     periods: list[dict[str, str]] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

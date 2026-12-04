@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,6 +75,11 @@ class Settings(BaseSettings):
     default_window_days: int = 7
     fetch_workers: int = 3  # parallel page / day requests to the Connector
     scope_ttl_seconds: int = 300  # how long the dataset's first/latest timestamp is remembered
+
+    # Optional official-reference lookup. Never used to replace sensor-calculation thresholds.
+    tavily_api_key: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+    tavily_timeout_seconds: float = Field(default=8.0, gt=0, le=20)
+    standards_cache_ttl_seconds: int = Field(default=604800, ge=0)  # one week
 
     rate_limit_per_minute: int = 30  # questions per client per minute; 0 = unlimited
     # Proxies in front of the app that append the client's address to X-Forwarded-For. 0 = the header is

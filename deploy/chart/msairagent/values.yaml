@@ -33,6 +33,9 @@ msairagentcomponent1:
     # Supply these privately at deployment; do not put credentials in the upload.
     AZURE_OPENAI_ENDPOINT: ""
     AZURE_OPENAI_API_KEY: ""
+    TAVILY_API_KEY: ""
+    TAVILY_TIMEOUT_SECONDS: "8"
+    STANDARDS_CACHE_TTL_SECONDS: "604800"
     DS2_AIR_SENSORS_URL: ""
     DS2_AIR_SENSORS_TOKEN: ""
     DS2_AIR_MEASUREMENTS_URL: ""
