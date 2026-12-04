@@ -375,11 +375,32 @@ class ContextTools:
         span = self._span(start, end)
         inside = [c for c in counts if start <= c.time <= end]
         counters, hours = self._network(counts, start, end)
+        reference = {c.id: c for c in self._optional(self.repo.traffic_counters)} if self.repo.has("traffic_counters") else {}
+        try:
+            districts = self._districts() if reference else []
+        except (DataSourceError, DatasetNotConfigured, ToolError):
+            districts = []
+
+        def described(cid: str) -> dict[str, str]:
+            c = reference.get(cid)
+            if not c:
+                return {}
+            d = self._district_of(c.lat, c.lon, None, districts)
+            return {"counter_name": c.name, **({"district": d.name} if d else {})}
+
+        def counter_label(cid: str) -> str:
+            info = described(cid)
+            if not info:
+                return cid
+            where = f", {info['district']} district" if "district" in info else ""
+            return f"{cid} {info['counter_name']}{where}"
+
+        without = [{"counter_id": cid, **described(cid)} for cid in sorted(reference) if cid not in hours]
         per_counter = []
         for cid in sorted(hours):
             mine = [c for c in inside if c.counter_id == cid]
             totals = _day_totals([(c.time, c.vehicles) for c in mine])
-            row: dict[str, Any] = {"counter_id": cid, "hours_reported": len(mine),
+            row: dict[str, Any] = {"counter_id": cid, **described(cid), "hours_reported": len(mine),
                                    "hours_with_zero_vehicles": sum(1 for c in mine if c.vehicles == 0)}
             if totals:
                 row["average_vehicles_per_day"] = round(mean(totals.values()))
@@ -419,7 +440,10 @@ class ContextTools:
                              f"vehicles per day; the busiest day was {top_day.isoformat()} "
                              f"({round(totals[top_day])} vehicles).")
             self._network_chart(start, end, counters, total)
-        facts += [f"Counter {r['counter_id']}: about {r['average_vehicles_per_day']} vehicles per day."
+        if without:
+            facts.append(f"Counters with no counts in this period ({len(without)}): "
+                         + "; ".join(counter_label(r["counter_id"]) for r in without) + ".")
+        facts += [f"Counter {counter_label(r['counter_id'])}: about {r['average_vehicles_per_day']} vehicles per day."
                   for r in per_counter if "average_vehicles_per_day" in r]
         facts.append(f"Traffic counts end on {coverage['data_ends']}.")
         incomplete = self._read_incomplete(source, "traffic count")
@@ -431,6 +455,7 @@ class ContextTools:
             "traffic_coverage": coverage,
             "counter_locations": "not_in_the_data" if not self.repo.has("traffic_counters") else "in_the_counter_list",
             "counters": per_counter,
+            **({"counters_without_counts_in_this_period": without} if without else {}),
             "counters_added_together": counters,
             "together": together,
             "units": "vehicles per hour as counted; the data does not state the unit",
@@ -548,11 +573,13 @@ class ContextTools:
             self._note_source(self.repo.sensors()[1])
         for s in sensors:
             self._add_sensor(s)
-        return [{"sensor_name": s.name, "place": s.area or s.name, **({"place_status": s.place_status} if s.place_status else {})}
+        districts = self._sensor_districts() if sensors else {}
+        return [{"sensor_name": s.name, "place": s.area or s.name,
+                 **({"district": districts[s.id]} if s.id in districts else {}), **({"place_status": s.place_status} if s.place_status else {})}
                 for s in sensors]
 
     def _one_place(self, place, districts, settlements, streets, stations, placed, notes) -> dict[str, Any]:
-        wanted = fold(place).strip()
+        wanted = fold(place).strip().removesuffix(" district").strip()
 
         def hit(name: str) -> bool:
             return wanted == fold(name) or (len(wanted) >= 4 and wanted in fold(name))
@@ -584,11 +611,19 @@ class ContextTools:
             out["bike_stations_matching"] = len(near)
             facts.append("Bike-hire stations matching: " + "; ".join(
                 f"{b.municipality} - {b.place}" + (f" ({b.slots} slots)" if b.slots is not None else "") for b in near[:MAX_LISTED]) + ".")
-        here = [s for s in placed if hit(s.area or s.name)]
+        in_district = {}  # looked up quietly: a search that matches no sensor cites no district data
+        if placed:
+            try:
+                areas = self.repo.districts()[0]
+            except (DataSourceError, DatasetNotConfigured):
+                areas = []
+            in_district = {s.id: d.name for s in placed if (d := self._district_of(s.lat, s.lon, s.area, areas))}
+        here = [s for s in placed if hit(s.area or s.name) or hit(in_district.get(s.id, ""))]
         if here:
             out["air_sensors"] = self._sensor_places(here)
             facts += [f"{s.name} is thought to be in {s.area} (unconfirmed)." if s.place_status
-                      else f"The sensor catalogue lists {s.name} (id {s.id})." for s in here]
+                      else f"The sensor catalogue lists {s.name} (id {s.id})"
+                      + (f", in {in_district[s.id]} district." if s.id in in_district else ".") for s in here]
         if not facts:
             out["status"] = "not_found"
             out["known_districts"] = [d.name for d in districts]
