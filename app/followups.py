@@ -46,6 +46,19 @@ def follow_ups(frame: Frame, scope: DataScope | None, evidence: Evidence) -> lis
                 comparison("PM10", "period_average", Period(weeks_back=0), all_sensors=True))
         return suggestions
 
+    if frame.intent == "overview":
+        if evidence.periods:
+            try:
+                used = Period(start=date.fromisoformat(evidence.periods[0]["start"][:10]),
+                              end=date.fromisoformat(evidence.periods[0]["end"][:10]))
+            except (KeyError, ValueError):
+                return []
+            keys = [k for k in (frame.pollutants or ["pm10", "pm25"]) if k in POLLUTANTS][:2]
+            for key in keys:
+                label = sentence(lang, "label_inventory", pollutant=POLLUTANTS[key])
+                add(label, comparison(POLLUTANTS[key], "period_average", used, all_sensors=True))
+        return suggestions
+
     if evidence.traffic_overlap_week and len(frame.pollutants) == 1 and frame.pollutants[0] in POLLUTANTS:
         # the days asked about have no traffic counts: offer the latest week that has them
         span = phrase(lang, "period_range", **evidence.traffic_overlap_week)

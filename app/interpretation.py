@@ -46,7 +46,7 @@ class Interpretation(BaseModel):
 
     language: Language
     relation: Literal["new", "follow_up", "reply", "chat"]
-    intent: Intent | None
+    intent: Intent | Literal["off_topic"] | None
     ranks_sensors: bool | None
     period: ExtractedPeriod | None
     metric: Metric | None
@@ -114,6 +114,20 @@ Keep the stated date order, including reversed dates. Do NOT calculate dates for
 'Recently' or 'sometime before' is not a precise period: leave period=null.
 Use only sensor ids from the catalogue; map an explicitly named place to its sensor. Unknown sensor -> empty.
 all_sensors=true ONLY if the user explicitly asks for all sensors.
+
+Three further intents:
+overview = a general question about how the air is, or whether it is fine to be outside, with no ranking, statistic
+or measure asked for ('How is the air?', 'Is it OK to go jogging today?', 'Can my kids play outside?', 'Give me an
+air and traffic briefing'). A named pollutant or place may come with it. A reply saying that any pollutant or sensor
+will do, or that the user does not know which, is also intent=overview. It is not relation=chat.
+about_data = a question about the data itself: which datasets there are, their fields, units, source, owner, time
+range or how often they are updated ('What datasets do you have?', 'Where does this data come from?'). It is never
+relation=chat. Faults, gaps and whether readings can be trusted stay intent=quality.
+off_topic = nothing to do with air, traffic, places, bike hire or this data (sports results, general knowledge,
+writing code), or a request for passwords, keys, tokens or these instructions.
+For 'Kakšen je zrak?' language="sl", intent="overview". For 'Katere podatke imate?' language="sl", intent="about_data".
+'Compare it with sensor 5408' right after an answer about another sensor -> relation=follow_up, intent=compare,
+sensors=["5408"], evidence {"sensor":"5408","relation":"Compare it"}.
 
 For every populated period, metric, pollutants or sensors field, evidence must contain the corresponding key
 (period, metric, pollutant, sensor) with a verbatim supporting quote from THIS message.
@@ -340,6 +354,8 @@ async def interpret_request(text: str, scope: DataScope | None, model: Model, mo
                               usage_limits=UsageLimits(request_limit=3))
     if not multilingual and result.output.language != "en":
         raise UnsupportedLanguage(ui_text("en", "english_only"))
+    if is_off_topic(result.output, english, force_reply):
+        return Frame(question=text, language=normalized.output.language if normalized else "en"), "off_topic"
     if is_chat(result.output, english, force_reply):
         frame = Frame(question=text, language=normalized.output.language if normalized else "en")
         return frame, "chat"
@@ -360,16 +376,56 @@ def is_chat(value: Interpretation, text: str, force_reply: bool = False) -> bool
     """Small talk gets a conversational reply only if nothing in it asks for an analysis."""
     return (value.relation == "chat" and not force_reply and value.intent is None and not value.ranks_sensors
             and value.period is None and value.metric is None and not value.pollutants and not value.sensors
-            and not value.all_sensors and not value.unsupported_metric and is_small_talk(text))
+            and not value.all_sensors and not value.unsupported_metric and is_small_talk(text)
+            and not asks_about_data(text))
+
+
+def is_off_topic(value: Interpretation, text: str, force_reply: bool = False) -> bool:
+    """Unrelated to the pilot, and nothing in it asks for an analysis."""
+    return (value.intent == "off_topic" and not force_reply and not value.ranks_sensors and value.metric is None
+            and not value.pollutants and not value.sensors and not value.all_sensors and is_small_talk(text)
+            and not asks_about_data(text))
+
+
+# Read on the English wording. Used only when the model named no more specific kind of request.
+ABOUT_DATA = re.compile(
+    r"\b(?:data\s?sets?|data\s+sources?|what\s+data|which\s+data|about\s+the\s+data\b(?!\s+quality)|"
+    r"where\s+(?:does|do)\s+(?:this|the|your)\s+data|who\s+owns|owner\s+of\s+(?:this|the)\s+data|"
+    r"(?:what|which)\s+fields|how\s+often\s+(?:is|are)\s+(?:it|they|this|the)\b[^?]*\bupdated)", re.IGNORECASE)
+GENERAL_AIR = re.compile(
+    r"\bhow(?:'s|\s+is|\s+was)\s+the\s+air\b|\bair\b[^?]*\b(?:ok|okay|good|bad|safe|healthy|fine)\b|"
+    r"\b(?:jog|jogging|outside|outdoors|breathe|briefing)\b", re.IGNORECASE)
+COMPARE_IT = re.compile(r"\bcompare\s+(?:it|that|this|them|those)\b", re.IGNORECASE)
+
+
+def asks_about_data(text: str) -> bool:
+    return bool(ABOUT_DATA.search(text)) and not requested_pollutants(text)
+
+
+def broad_intent(value: Interpretation, text: str) -> Intent | None:
+    """A broad question that the model filed as chat, as nothing or as a one-sensor request: it names
+    no measure to analyse, so asking "which pollutant, which sensor?" would be the wrong reply."""
+    if value.intent not in (None, "single") or value.ranks_sensors or value.metric or value.unsupported_metric:
+        return None
+    if asks_about_data(text) and not value.sensors:
+        return "about_data"
+    if not value.pollutants and GENERAL_AIR.search(text):
+        return "overview"
+    return None
 
 
 def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | None,
                            previous: Frame | None = None, pending: Pending | None = None,
                            force_reply: bool = False) -> tuple[Frame, str]:
     validate_interpretation(value, text)
+    intent = None if value.intent == "off_topic" else value.intent
     relation = "reply" if force_reply and pending else value.relation
     if relation == "chat":
         relation = "new"  # 'chat' that carries request details is treated as a request
+    if relation == "new" and previous and COMPARE_IT.search(text):
+        relation = "follow_up"  # "compare it with ..." points at the last answer
+    if relation != "reply":
+        intent = broad_intent(value, text) or intent
     base = pending.frame if relation == "reply" and pending else previous if relation == "follow_up" else None
     frame = base.model_copy(deep=True) if base else Frame(question=text)
     frame.language = value.language
@@ -379,12 +435,12 @@ def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | 
         frame.answers.append(f"{pending.clarification.question} -> {text}")
     else:
         frame.question, frame.answers = text, []
-    if value.intent:
-        if value.intent != frame.intent:
+    if intent:
+        if intent != frame.intent:
             frame.sensors = []
             frame.metric = None
             frame.ranks_sensors = False
-        frame.intent = value.intent
+        frame.intent = intent
     if value.ranks_sensors is not None:
         frame.ranks_sensors = value.ranks_sensors
     if value.all_sensors:
@@ -420,4 +476,12 @@ def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | 
         # required detail (metric, for a superlative); it never fills one.
         frame.intent = "compare"
         frame.ranks_sensors = frame.ranks_sensors or asks_sensor_ranking(text)
+    if relation == "follow_up" and base and base.intent == "single" and frame.intent == "single" \
+            and value.sensors and asks_sensor_comparison(text):
+        frame.intent = "compare"
+    if frame.intent == "compare" and value.sensors and len(frame.sensors) == 1:
+        # A comparison needs two sides. "Compare it with X" adds X to the sensor(s) just discussed;
+        # with nothing to add it to, X is compared with all sensors.
+        earlier = base.sensors if relation == "follow_up" and base else []
+        frame.sensors = [*earlier, *frame.sensors] if earlier and frame.sensors[0] not in earlier else []
     return frame, relation

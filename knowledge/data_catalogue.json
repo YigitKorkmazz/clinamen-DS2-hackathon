@@ -1,0 +1,64 @@
+{
+  "note": "What each dataset holds, for questions about the data itself. Field names as returned by the Murska Sobota offers on 2026-12-04. Counts and date ranges are read live, not written here.",
+  "source": "DS2 data space, Slovenian Green Deal pilot in Murska Sobota: offers published in the DS2 Catalogue and read through the DS2 Connector.",
+  "owner_and_licence": "The data itself names no owner and no licence.",
+  "times": "Timestamps arrive in UTC; this app shows days and hours in CET.",
+  "datasets": {
+    "air_measurements": {
+      "holds": "Air pollutant readings per air sensor.",
+      "fields": {"time": "time of the reading", "entity_id": "sensor id", "pm1": "particles up to 1 micrometre", "pm10": "particles up to 10 micrometres", "pm25": "fine particles up to 2.5 micrometres", "o3": "ozone", "no2": "nitrogen dioxide"},
+      "units": "Not stated in the data; µg/m³ is assumed.",
+      "updates": "A live series: hourly at the reference stations, more irregular at the small particle sensors, with gaps."
+    },
+    "air_sensors": {
+      "holds": "The list of air sensors.",
+      "fields": {"id": "sensor id", "name": "sensor name", "location": "point coordinates"},
+      "units": "Coordinates in degrees.",
+      "updates": "A small reference list that changes rarely.",
+      "if_missing": "Sensor ids and what each one measures are taken from the measurements."
+    },
+    "traffic_counts": {
+      "holds": "Vehicle counts per traffic counter.",
+      "fields": {"time": "start of the hour", "entity_id": "counter id", "count": "vehicles in that hour"},
+      "units": "Vehicles per hour (inferred; the data states no unit).",
+      "updates": "Hourly values. The feed can end earlier than the air readings; see the last day."
+    },
+    "traffic_counters": {
+      "holds": "The list of traffic counters.",
+      "fields": {"id": "counter id", "name": "counter name", "location": "point coordinates"},
+      "units": "Coordinates in degrees.",
+      "updates": "A small reference list that changes rarely.",
+      "if_missing": "Counters are known only by id, and those reporting are added together."
+    },
+    "city_districts": {
+      "holds": "The town's districts.",
+      "fields": {"id": "district id", "naziv": "district name (Slovenian for 'name')"},
+      "units": "None.",
+      "updates": "Reference data without timestamps."
+    },
+    "settlements": {
+      "holds": "Settlements of the municipality.",
+      "fields": {"id": "settlement id", "naziv": "settlement name", "ulice": "whether the street list has streets for it"},
+      "units": "None.",
+      "updates": "Reference data without timestamps."
+    },
+    "streets": {
+      "holds": "Street names and their settlement.",
+      "fields": {"id": "street id", "naziv": "street name", "naselje": "settlement name"},
+      "units": "None.",
+      "updates": "Reference data without timestamps."
+    },
+    "bike_stations": {
+      "holds": "Bike-hire docking stations.",
+      "fields": {"id": "station id", "name": "municipality and place", "totalSlotNumber": "number of docking slots"},
+      "units": "Slots.",
+      "updates": "Reference data without timestamps; it does not say how many bikes are available."
+    },
+    "geo": {
+      "holds": "Outlines of districts and settlements, one per request.",
+      "fields": {"coordinates": "polygon outline as longitude and latitude"},
+      "units": "Coordinates in degrees.",
+      "updates": "Reference data without timestamps."
+    }
+  }
+}

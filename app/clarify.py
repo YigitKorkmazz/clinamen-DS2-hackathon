@@ -320,8 +320,8 @@ def period_problem(period: Period, scope: DataScope | None) -> PeriodProblem | N
     return None
 
 
-Intent = Literal["inventory", "compare", "single", "quality", "traffic", "places"]
-NO_DETAILS = ("inventory", "places")  # answered without a period, pollutant or sensor
+Intent = Literal["inventory", "compare", "single", "quality", "traffic", "places", "overview", "about_data"]
+NO_DETAILS = ("inventory", "places", "about_data")  # answered without a period, pollutant or sensor
 
 
 class Frame(BaseModel):
@@ -394,7 +394,7 @@ class Frame(BaseModel):
     def required(self) -> list[str]:
         if self.intent in NO_DETAILS:
             return []
-        if self.intent in ("quality", "traffic"):
+        if self.intent in ("quality", "traffic", "overview"):  # an overview has defaults for the rest
             return ["period"]
         needed = ["period", "pollutant"]
         if self.intent == "single":
@@ -426,6 +426,9 @@ class Frame(BaseModel):
             settled.append("Sensor: " + ", ".join(names))
         if self.metric and self.intent == "compare":  # a ranking measure only matters when sensors are ranked
             settled.append(f"Ranking measure: {METRIC_DESCRIPTIONS[self.metric]}")
+        if self.intent in ("overview", "about_data"):
+            settled.append("Kind of request: " + ("general overview of the air" if self.intent == "overview"
+                                                  else "a question about the data itself"))
         if settled:
             lines += ["", "Details the user has settled (use exactly these, do not ask about them again):"]
             lines += [f"- {s}" for s in settled]
@@ -511,6 +514,8 @@ def askable(slot: str, frame: Frame, refused: set[str]) -> str | None:
         return "Nothing needs clarifying for this request. Answer it (find_sensors lists the sensors)."
     if frame.intent == "places" and slot not in refused:
         return "Nothing needs clarifying for this request. Answer it (describe_places lists the places)."
+    if frame.intent == "about_data" and slot not in refused:
+        return "Nothing needs clarifying for this request. Answer it with describe_data."
     if frame.left_to_agent(slot):
         return None  # follow-up on an unclear free-text answer, or a request only the agent can read
     if slot not in frame.required() and slot not in refused:
@@ -678,7 +683,7 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
     for call in tool_args:
         args = call.get("args", {})
         if call.get("tool") not in ("compare_sensors", "summarize_air_quality", "check_traffic", "compare_districts",
-                                    "check_data_quality", "summarize_traffic"):
+                                    "check_data_quality", "summarize_traffic", "air_overview"):
             continue
         if not done.period:
             if "weeks_before_latest" in args:
@@ -692,6 +697,16 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
         if not done.sensors and call["tool"] == "summarize_air_quality" and args.get("sensor_id"):
             done.sensors = [str(args["sensor_id"])]
     return done
+
+
+def settle_unanswered(frame: Frame, slot: str) -> None:
+    """The reply to a pollutant or sensor question did not give one ("I don't know", "any of them"): rather
+    than putting the same question again, answer with the general overview, which says what it covered.
+    A ranking measure is still asked for: it changes which sensor comes first."""
+    if slot not in ("pollutant", "sensor"):
+        return
+    frame.intent, frame.ranks_sensors, frame.metric = "overview", False, None
+    frame.clarification_note = None
 
 
 def for_follow_up(frame: Frame) -> Frame:

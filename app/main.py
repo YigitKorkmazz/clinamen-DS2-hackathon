@@ -35,6 +35,7 @@ from app.clarify import (
     apply_option,
     NO_DETAILS,
     backend_question,
+    settle_unanswered,
     period_problem,
     for_follow_up,
     resolved_values,
@@ -263,7 +264,7 @@ def _throttle(request: Request | None, language: str | None = None) -> None:
 @app.post("/api/chat")
 async def chat(req: ChatRequest, request: Request = None) -> dict:
     _throttle(request, req.language)
-    return await _chat(req)
+    return await _chat_in_time(req)
 
 
 @app.post("/api/chat/stream")
@@ -287,7 +288,7 @@ async def chat_stream(req: ChatRequest, request: Request = None) -> StreamingRes
         session = _session(req.session_id)
         previous_pending = session.pending
         try:
-            result = await _chat(req, emit)
+            result = await _chat_in_time(req, emit)
             emit({"type": "result", "data": result})
         except asyncio.CancelledError:
             session.pending = session.pending or previous_pending
@@ -316,6 +317,34 @@ async def chat_stream(req: ChatRequest, request: Request = None) -> StreamingRes
 
     return StreamingResponse(events(), media_type="application/x-ndjson",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+async def _chat_in_time(req: ChatRequest, progress: Callable[[dict], None] | None = None) -> dict:
+    """_chat under a deadline for the whole question, whatever it is waiting for (model or data)."""
+    seconds = app.state.settings.request_deadline_seconds
+    if not seconds:
+        return await _chat(req, progress)
+    req = req.model_copy(update={"session_id": req.session_id or uuid.uuid4().hex})
+    session = _session(req.session_id)
+    open_question = session.pending
+    task = asyncio.create_task(_chat(req, progress))
+    try:
+        done, _ = await asyncio.wait({task}, timeout=seconds)
+    except asyncio.CancelledError:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        raise
+    if done:
+        return task.result()
+    # Not awaited: a data request running in a worker thread cannot be interrupted, only left behind.
+    task.cancel()
+    task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    session.pending = session.pending or open_question
+    log.warning("request stopped after %s seconds", seconds)
+    page = language_or_default(req.language if app.state.settings.enable_multilingual else "en")
+    expected = open_question.frame.language if open_question else page
+    raise HTTPException(504, detail=ui_text(expected, "timed_out"))
 
 
 async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None) -> dict:
@@ -374,10 +403,11 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
     language = frame.language
     step("scope", ui_text(language, "scope"), "completed")
     step("understanding", ui_text(language, "understanding"), "completed")
-    if relation == "chat":
+    if relation in ("chat", "off_topic"):
         # Like any new message, small talk replaces an open question (the page closes it too).
         step("chat", ui_text(language, "replying"))
-        reply = await small_talk(frame.question, session.small_talk, app.state.model, app.state.model_settings, language)
+        reply = await small_talk(frame.question, session.small_talk, app.state.model, app.state.model_settings, language,
+                                 off_topic=relation == "off_topic")
         step("chat", ui_text(language, "replying"), "completed")
         session.small_talk = (session.small_talk + [(frame.question, reply)])[-KEEP_TURNS:]
         return {
@@ -390,6 +420,11 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
             "language": language,
             "meta": _meta(small_talk=True),
         }
+    # A reply that did not answer the open question must not bring the same question back. A note that
+    # explains why a reply cannot be used is shown once.
+    if (pending and relation == "reply" and pending.clarification.slot in frame.missing()
+            and not (frame.clarification_note and not pending.clarification.note)):
+        settle_unanswered(frame, pending.clarification.slot)
     # All languages reach this same gate. Missing extraction is never an analysis default.
     if frame.period and (problem := period_problem(frame.period, scope)):
         frame.period = None
