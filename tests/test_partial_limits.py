@@ -54,7 +54,7 @@ def test_after_a_partial_read_the_model_gets_verdict_fields_and_no_flat_limit_se
 def test_a_full_read_keeps_the_limit_facts_as_they_were(tmp_path, tool):
     tools, evidence = build_tools(tmp_path, {})
     result = run(tools, tool)
-    assert any(f.startswith("EU daily limit") and "daily average was above" in f for f in result["facts"])
+    assert any("EU daily limit" in f and "daily average was above" in f for f in result["facts"])
     assert "limit_verdicts" not in json.dumps(result)
     assert not any(f.startswith(UNCERTAIN_LIMIT) for f in evidence.key_facts)
 

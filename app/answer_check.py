@@ -421,6 +421,7 @@ def _exceedances_now(results: list[Any]) -> set[int]:
             continue
         rows = [r["summary"]] if isinstance(r.get("summary"), dict) else []
         rows += _ranking_rows(r)
+        rows += r.get("limit_checks_by_sensor", [])
         for row in rows:
             for c in _limit_checks(row) if isinstance(row, dict) else []:
                 n = c.get("days_above", c.get("hours_above", 0))
@@ -744,6 +745,21 @@ def check_answer(
         problems.append(Problem("exceedance",
             "The facts say the limit in force now was exceeded ("
             + listed + " days/hours). Say how many, and do not call the air quality good.", listed))
+
+    # District rankings have no district-wide daily checks: each limit result belongs to a sensor.
+    district_checks = [row for r in g.current_results if isinstance(r, dict)
+                       for row in r.get("limit_checks_by_sensor", [])]
+    if district_checks:
+        names = [fold(row["sensor_name"]) for row in district_checks]
+        for sentence in _sentences(answer):
+            spaced_sentence = _spaced(sentence)
+            if (any(w in spaced_sentence for w in _words(LIMIT_WORDS, language))
+                    and any(w in spaced_sentence for w in _words(RESULT_WORDS, language))
+                    and not any(name in fold(sentence) for name in names)):
+                problems.append(Problem("district_limit_sensor",
+                    "District limit results are computed per sensor, not for a whole district. "
+                    "Name the sensor in the same sentence and use its limit_checks_by_sensor result."))
+                break
 
     # 3h. traffic data that ends before the air data: the answer must say until when it goes
     for ends in sorted(_traffic_ends(g.current_results)):

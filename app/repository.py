@@ -3,9 +3,9 @@
 The candidate field names below cover the live Murska Sobota datasets, the sample data and the
 guide's example. Record shapes are adjusted here and nowhere else.
 
-The live Catalogue has no air-sensor list and no traffic-counter list. Without an air_sensors
-dataset the sensor list is derived from the measurements themselves; the few sensor places known
-from the organisers' materials are in knowledge/sensor_context.json, marked as unconfirmed.
+The live sensor and counter lists supply names and GeoJSON Point locations. Without an air_sensors
+dataset the sensor list is derived from measurements; places from the organisers' materials in
+knowledge/sensor_context.json remain unconfirmed and never override catalogue locations.
 """
 
 import json
@@ -14,7 +14,7 @@ import threading
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
@@ -135,6 +135,7 @@ class Measurement:
 
 
 def normalize_sensor(raw: dict[str, Any]) -> Sensor | None:
+    raw = _properties(raw)
     sid = first(raw, SENSOR_ID_KEYS)
     if sid is None:
         return None
@@ -142,12 +143,14 @@ def normalize_sensor(raw: dict[str, Any]) -> Sensor | None:
     pollutants = []
     if isinstance(pollutants_raw, list):
         pollutants = [p for p in (normalize_pollutant(str(x)) for x in pollutants_raw) if p]
+    lat, lon = _point(raw)
+    area = first(raw, SENSOR_AREA_KEYS)
     return Sensor(
         id=str(sid),
         name=str(first(raw, SENSOR_NAME_KEYS) or f"Sensor {sid}"),
-        area=(str(first(raw, SENSOR_AREA_KEYS)) if first(raw, SENSOR_AREA_KEYS) is not None else None),
-        lat=to_float(first(raw, LAT_KEYS)),
-        lon=to_float(first(raw, LON_KEYS)),
+        area=area if isinstance(area, str) else None,
+        lat=lat,
+        lon=lon,
         pollutants=pollutants,
     )
 
@@ -292,8 +295,10 @@ class AirQualityRepository:
         self.settings = settings
         self._sensors: tuple[list[Sensor], SourceRecord] | None = None
         self._sensors_at = 0.0
+        self.sensor_observation_source: SourceRecord | None = None
         self._counters: tuple[list[TrafficCounter], SourceRecord] | None = None
         self._districts: tuple[list[District], SourceRecord] | None = None
+        self.outline_sources: dict[str, SourceRecord] = {}
         self._lists: dict[str, tuple[list[Any], SourceRecord]] = {}
         # first/latest timestamp per time series: asked by every request, changes slowly
         self._ranges: dict[str, tuple[float, tuple[datetime | None, datetime | None, SourceRecord | None]]] = {}
@@ -308,16 +313,28 @@ class AirQualityRepository:
         return not self.has("air_sensors")
 
     def sensors(self) -> tuple[list[Sensor], SourceRecord]:
-        """The air sensors: from the sensor dataset where there is one (small and stable, so loaded once),
-        otherwise derived from the measurements and refreshed from time to time."""
+        """Catalogue names/positions enriched with observed capabilities and last reports, or a derived
+        list without the catalogue. Measurement observations are refreshed every SENSOR_LIST_TTL."""
         with self._sensor_lock:
-            stale = self.sensors_are_derived and time.monotonic() - self._sensors_at > SENSOR_LIST_TTL
+            refreshable = self.sensors_are_derived or self.sensor_observation_source is not None
+            stale = refreshable and time.monotonic() - self._sensors_at > SENSOR_LIST_TTL
             if self._sensors is None or stale:
                 if self.sensors_are_derived:
                     self._sensors = self._derive_sensors()
                 else:
                     result = self.client.fetch("air_sensors")
-                    self._sensors = ([s for s in (normalize_sensor(r) for r in result.items) if s], result.source)
+                    sensors = [s for s in (normalize_sensor(r) for r in result.items) if s]
+                    # The live catalogue supplies names/positions but no capabilities or last report.
+                    # Keep authoritative locations and enrich only observations from measurements.
+                    if self.settings.data_mode == "connector" and any(not s.pollutants for s in sensors):
+                        observed, source = self._derive_sensors({s.id for s in sensors})
+                        by_id = {s.id: s for s in observed}
+                        sensors = [replace(s, pollutants=s.pollutants or by_id[s.id].pollutants,
+                                           last_reading=by_id[s.id].last_reading,
+                                           interval_minutes=by_id[s.id].interval_minutes)
+                                   if s.id in by_id else s for s in sensors]
+                        self.sensor_observation_source = source
+                    self._sensors = (sensors, result.source)
                 self._sensors_at = time.monotonic()
             return self._sensors
 
@@ -327,7 +344,7 @@ class AirQualityRepository:
         except (OSError, json.JSONDecodeError):
             return {}
 
-    def _derive_sensors(self) -> tuple[list[Sensor], SourceRecord]:
+    def _derive_sensors(self, catalogue_ids: set[str] | None = None) -> tuple[list[Sensor], SourceRecord]:
         """Every sensor that reported in the last DISCOVERY_DAYS days of data, plus the known ids that
         did not (looked up one by one, so a sensor that stopped reporting is still listed)."""
         latest, range_source = self.latest_time()
@@ -351,7 +368,8 @@ class AirQualityRepository:
             sensors.append(self._derived(sid, measures[sid], ordered[-1], round(median(gaps)) if gaps else None, context))
         # most hours of data first, then the sensors that measure most, so short option lists are useful
         sensors.sort(key=lambda s: (-hours[s.id], -len(s.pollutants), s.id))
-        for sid in (str(i) for i in context.get("known_sensor_ids", [])):
+        known = catalogue_ids if catalogue_ids is not None else {str(i) for i in context.get("known_sensor_ids", [])}
+        for sid in sorted(known):
             if sid not in readings and (silent := self._last_record(sid)):
                 m, raw = silent
                 sensors.append(self._derived(sid, set(measured_in(raw)), m.time, None, context))
@@ -401,10 +419,13 @@ class AirQualityRepository:
     def outline(self, area_id: str) -> Shape | None:
         """The outline of one district or settlement; None when it cannot be read."""
         try:
-            body, _ = self.client.fetch_object("geo", {"id": area_id})
+            body, source = self.client.fetch_object("geo", {"id": area_id})
         except (DataSourceError, DatasetNotConfigured):
             return None
-        return parse_shape(body)
+        shape = parse_shape(body)
+        if shape:
+            self.outline_sources[area_id] = source
+        return shape
 
     def area_km2(self, area_id: str) -> float | None:
         shape = self.outline(area_id) if self.has("geo") else None

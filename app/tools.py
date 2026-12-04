@@ -22,7 +22,7 @@ from app.connector import DataSourceError
 from app.datasets import DatasetNotConfigured
 from app import evidence_text
 from app.clarify import SLOT_NAMES, DataScope, Frame
-from app.context_tools import ContextTools
+from app.context_tools import ContextTools, MIN_OVERLAP_DAYS
 from app.geo import contains, distance_km
 from app.provenance import ChartSeries, ChartSpec, Evidence
 from app.repository import AirQualityRepository, District, Sensor, TrafficCounter, fold, normalize_pollutant
@@ -362,7 +362,8 @@ class AirQualityTools(ContextTools):
         if not summaries:
             raise ToolError("No sensor reported in this period.")
         thin: list[tuple[str, int]] = []
-        if not sensor_ids and getattr(self.repo, "sensors_are_derived", False):
+        if not sensor_ids and (getattr(self.repo, "sensors_are_derived", False)
+                               or getattr(self.repo, "sensor_observation_source", None) is not None):
             few = {sid for sid, s in summaries if s["status"] != "ok" or s["completeness_percent"] < MIN_RANKED_PERCENT}
             if len(summaries) - len(few) >= 2:
                 thin = [(s.name, next(m.get("completeness_percent", 0) for sid, m in summaries if sid == s.id))
@@ -482,6 +483,19 @@ class AirQualityTools(ContextTools):
         start, end = self._window(start_date, end_date, weeks_back)
         if not self.repo.has("traffic_counters"):
             return self._check_traffic_network(key, sensors, start, end)
+        _, last = self._traffic_range()
+        coverage = self._coverage(last)
+        asked = {"start": analysis.fmt_time(start), "end": analysis.fmt_time(end)}
+        moved = clipped = False
+        if self.frame is not None and "period" in self.frame.assumed and last - start < timedelta(days=MIN_OVERLAP_DAYS):
+            start, end = self._latest_full_week(last)
+            moved = True
+            self._use_period(start, end)
+        elif start > last:
+            return self._no_traffic(key, asked, last, coverage)
+        elif end > last:
+            end = last.replace(minute=59, second=59, microsecond=0)
+            clipped = True
         counters = self._counters()
         nearest = {s.id: self._nearest_counter(s, counters) for s in sensors}
         matched = [s for s in sensors if nearest[s.id]]
@@ -489,6 +503,13 @@ class AirQualityTools(ContextTools):
         self.evidence.add_period(analysis.fmt_time(start), analysis.fmt_time(end))
 
         facts: list[str] = []
+        if coverage["stops_before_air_data"]:
+            facts.append(f"Traffic counts end on {coverage['data_ends']}; there is no traffic data after that day.")
+        if moved:
+            facts.append(f"There is too little traffic data for {asked['start']} to {asked['end']}; "
+                         f"the check uses {span}, the latest full week with traffic counts.")
+        if clipped:
+            facts.append(f"The check covers only {span}, the part of the period that has traffic counts.")
         results: list[dict[str, Any]] = []
         incomplete = None
         if matched:
@@ -510,7 +531,7 @@ class AirQualityTools(ContextTools):
                                                   info["name"], info["unit"], span, baseline, baseline_counts)
                 result["sensor_id"] = s.id
                 results.append(result)
-                self.evidence.add_sensor(s.public())
+                self._add_sensor(s)
                 if result["status"] == "ok":
                     chart_air.append((s, series))
                     chart_traffic[counter.id] = (counter, counter_series)
@@ -539,6 +560,10 @@ class AirQualityTools(ContextTools):
             "period": {"start": analysis.fmt_time(start), "end": analysis.fmt_time(end)},
             "pollutant_info": self._info(key),
             "verdict": traffic_analysis.verdict(results),
+            "traffic_coverage": coverage,
+            "traffic_method": "nearest_counter_within_1_km",
+            **({"period_asked_for": asked, "period_moved_to_latest_traffic_week": True} if moved else {}),
+            **({"period_cut_at_traffic_end": True} if clipped else {}),
             # the facts above already carry each sensor's sentences; keep the numbers only
             "results": [{k: v for k, v in r.items() if k != "facts"} for r in results],
             "sensors_without_nearby_counter": [s.id for s in sensors if not nearest[s.id]],
@@ -628,7 +653,8 @@ class AirQualityTools(ContextTools):
                          + "; ".join(f"{r['district']} {r['vehicles_per_day']}" for r in with_traffic) + ".")
         for s in placed:  # limit checks, sensor by sensor
             if summaries[s.id]["status"] == "ok":
-                facts.extend(f for f in analysis.summary_facts(s.name, summaries[s.id])[3:] if not f.startswith("Days with"))
+                facts.extend(f"{s.name} (district {home[s.id].name}): {f}"
+                             for f in analysis.summary_facts(s.name, summaries[s.id])[3:] if not f.startswith("Days with"))
         if incomplete:
             facts.insert(0, incomplete)
         if chart_input:
@@ -642,6 +668,10 @@ class AirQualityTools(ContextTools):
             "ranked_by": rank_by,
             "districts": out_rows,
             "districts_without_sensor": no_sensor,
+            "limit_checks_by_sensor": [{"sensor_name": s.name, "district": home[s.id].name,
+                                         **({"limit_verdicts": analysis.limit_verdicts(summaries[s.id].get("limit_checks", []))}
+                                            if incomplete else {"limit_checks": summaries[s.id].get("limit_checks", [])})}
+                                        for s in placed if summaries[s.id]["status"] == "ok"],
             **({} if incomplete and not weak and not without_data
                else {"district_comparison_complete": not weak and not without_data}),
             "facts": facts,
@@ -789,6 +819,9 @@ class AirQualityTools(ContextTools):
         self.evidence.tool_calls.append({"tool": name, "args": {k: v for k, v in args.items() if v is not None}})
         try:
             result = fn(*fn_args)
+            if name in ("find_sensors", "describe_places", "compare_districts"):
+                for source in self.repo.outline_sources.values():
+                    self._note_source(source)
             if name != "find_sensors":
                 self.analysis_ran = True
             return result
@@ -825,8 +858,9 @@ class AirQualityTools(ContextTools):
         if not incomplete:
             return facts, facts
         limits = {analysis.limit_fact(c, s["unit"]) for s in summaries for c in s.get("limit_checks", [])}
-        return ([UNCERTAIN_LIMIT + f if f in limits else f for f in facts],
-                [f for f in facts if f not in limits])
+        scoped_limits = {f for f in facts if any(f == limit or f.endswith(": " + limit) for limit in limits)}
+        return ([UNCERTAIN_LIMIT + f if f in scoped_limits else f for f in facts],
+                [f for f in facts if f not in scoped_limits])
 
     @staticmethod
     def _unconfirmed(row: dict[str, Any]) -> dict[str, Any]:
@@ -852,6 +886,8 @@ class AirQualityTools(ContextTools):
     def _all_sensors(self) -> list[Sensor]:
         sensors, source = self.repo.sensors()
         self._note_source(source)
+        if observation_source := getattr(self.repo, "sensor_observation_source", None):
+            self._note_source(observation_source)
         if not sensors:
             raise ToolError("The sensor dataset returned no sensors.")
         return sensors

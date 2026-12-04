@@ -8,6 +8,15 @@ import pytest
 
 from app import main
 from app.clarify import Frame, Period, answer_with_text, is_follow_up, text_answers_pending
+from app.datasets import DATASETS
+
+
+@pytest.fixture(autouse=True)
+def isolate_dataset_credentials(monkeypatch):
+    """Unit tests configure their own endpoints; private .env additions must not affect them."""
+    for key in DATASETS:
+        for suffix in ("URL", "TOKEN"):
+            monkeypatch.setenv(f"DS2_{key.upper()}_{suffix}", "")
 
 
 @pytest.fixture(autouse=True)

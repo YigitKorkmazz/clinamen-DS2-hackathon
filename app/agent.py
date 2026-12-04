@@ -34,6 +34,8 @@ How to work:
   traffic?"). It joins the air readings hour by hour with the nearest traffic counter. Pass the sensor
   the user is asking about; omit it to check every sensor.
 - Use compare_districts to compare city districts (neighbourhoods) instead of single sensors.
+- District rankings are period averages, not district-wide daily limit checks. Report a limit result only
+  at the named sensor in limit_checks_by_sensor; keep the sensor name in that sentence.
 - Use check_data_quality when the user asks whether the data or a sensor can be trusted, about gaps, faulty
   readings or sensors that stopped reporting. Use summarize_traffic for questions about traffic itself. Use
   describe_places for districts, settlements, streets and bike-hire stations.
@@ -190,6 +192,9 @@ def data_context(ctx: RunContext[AgentDeps]) -> str:
     if ctx.deps.tools.repo.sensors_are_derived:
         coverage += ("\nThis sensor list is derived from the measurements: the data has no sensor names, coordinates "
                      "or units (µg/m³ is assumed). An area is unconfirmed, from the organisers' materials.")
+    elif ctx.deps.tools.repo.sensor_observation_source is not None:
+        coverage += ("\nSensor names and coordinates are from the sensor catalogue. Pollutants and last reports "
+                     "are observed in measurements; measurement units are not stated (µg/m³ is assumed).")
     return "Available air quality sensors:\n" + ctx.deps.sensor_context + coverage
 
 

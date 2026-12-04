@@ -913,7 +913,7 @@
   };
 
   let available = LANGS.slice(); // provisional until api/health answers
-  let liveData = false; // live data without a sensor list: the sample data's example questions do not fit it
+  let liveData = false; // the sample data's sensor ids do not fit the live catalogue
   let lang = "en";
   const pluralRules = {};
   function plural(n) {
@@ -980,7 +980,7 @@
   const ready = fetch("api/health")
     .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
     .then((health) => {
-      liveData = health.data_mode === "connector" && !(health.configured_datasets || []).includes("air_sensors");
+      liveData = health.data_mode === "connector";
       const list = Array.isArray(health.languages) ? [...new Set(health.languages)].filter((code) => LANGS.includes(code)) : [];
       return list.length ? list : ["en"];
     })

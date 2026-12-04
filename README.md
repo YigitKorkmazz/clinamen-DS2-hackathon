@@ -227,6 +227,10 @@ To use Anthropic, set `LLM_PROVIDER=anthropic`, `LLM_MODEL` to a model you can a
    DS2_AIR_MEASUREMENTS_TOKEN=YOUR_MEASUREMENTS_TOKEN
    DS2_TRAFFIC_COUNTS_URL=https://YOUR_CONNECTOR/api/public
    DS2_TRAFFIC_COUNTS_TOKEN=YOUR_TRAFFIC_TOKEN
+   DS2_AIR_SENSORS_URL=https://YOUR_CONNECTOR/api/public
+   DS2_AIR_SENSORS_TOKEN=YOUR_SENSOR_CATALOGUE_TOKEN
+   DS2_TRAFFIC_COUNTERS_URL=https://YOUR_CONNECTOR/api/public
+   DS2_TRAFFIC_COUNTERS_TOKEN=YOUR_COUNTER_CATALOGUE_TOKEN
    # and the same pair for CITY_DISTRICTS, SETTLEMENTS, STREETS, BIKE_STATIONS and GEO
    ```
 
@@ -246,15 +250,16 @@ The profiler writes results to `.cache/profiles/`. In sample mode, the same comm
 
 | Finding in the live data | What the agent does |
 | --- | --- |
-| No air-sensor list: measurements carry only an id. | The sensor list is derived from the last 30 days of measurements. Known ids that stopped reporting are looked up one by one and listed as silent. |
-| No coordinates for sensors, counters or bike stations. | Sensors cannot be mapped or assigned to districts, and the agent says so. A few place names in `knowledge/sensor_context.json` are labelled **unconfirmed** wherever they appear. |
+| The air-sensor list has 18 names and GeoJSON Point positions, but no pollutant capabilities. | Catalogue names and coordinates are authoritative. Pollutants, reporting intervals and last reports are observed in measurements and refreshed every 30 minutes. |
+| The sensor catalogue is not configured. | Derive sensors from the last 30 days of measurements and look up known silent ids. |
+| Sensor and traffic-counter coordinates are now available; bike stations still have no coordinates. | Map sensors, assign districts by outlines, and match the nearest counter within 1 km. Without catalogue locations, retain the unconfirmed fallback context. |
 | Values of 65535, and PM10 and PM2.5 both exactly 0. | Removed before any average or limit check, counted, and reported. PM2.5 above PM10 is kept but flagged. |
 | Traffic counts end on 2 November 2026, long before the air data. | Answers state that date. A traffic check on an assumed week moves to the latest week with counts and says so; dates the user chose are never moved. |
-| No traffic-counter list. | Counters that report in at least 75% of the hours are added together and described as traffic in the town as a whole. |
+| The traffic-counter list has 13 names and positions. | Traffic checks use the nearest counter within 1 km. A listed counter may have no counts for the requested period. Without this list, sum counters reporting in at least 75% of hours as town-wide traffic. |
 | The Connector accepts at most 1000 records per page. | `PAGE_SIZE` is capped at 1000. |
 | Units are not stated in the data. | Pollutants are shown in µg/m³ as assumed; confirm this with the pilot before relying on limit checks. |
 
-Reference datasets are loaded once per process, and the derived sensor list is refreshed every 30 minutes. Connector mode caches HTTP responses on disk; sample mode disables this disk cache. If an endpoint does not support time filtering, set `MEASUREMENTS_TIME_FILTER=false` and check whether the page limit leaves the results incomplete.
+Reference datasets are loaded once per process; sensor measurement observations are refreshed every 30 minutes, with or without the sensor catalogue. Connector mode caches HTTP responses on disk; sample mode disables this disk cache. If an endpoint does not support time filtering, set `MEASUREMENTS_TIME_FILTER=false` and check whether the page limit leaves the results incomplete.
 
 ## Tests
 
@@ -336,7 +341,7 @@ The chart in `deploy/chart/msairagent` defines a Flux `HelmRelease` that uses DS
 The Docker image and chart default to **Connector + Azure GPT-5.4**. The `.env` used on your laptop is excluded from the image. Before deployment, supply the following privately using the organizer's deployment-parameter procedure:
 
 - `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, and your `AZURE_OPENAI_DEPLOYMENT` if it is not `gpt-5.4`.
-- A `_URL` and `_TOKEN` pair for each of `DS2_AIR_MEASUREMENTS`, `DS2_TRAFFIC_COUNTS`, `DS2_CITY_DISTRICTS`, `DS2_SETTLEMENTS`, `DS2_STREETS`, `DS2_BIKE_STATIONS`, and `DS2_GEO`. The chart's `values.yaml` must declare each of them, with empty values.
+- A `_URL` and `_TOKEN` pair for each of `DS2_AIR_SENSORS`, `DS2_AIR_MEASUREMENTS`, `DS2_TRAFFIC_COUNTERS`, `DS2_TRAFFIC_COUNTS`, `DS2_CITY_DISTRICTS`, `DS2_SETTLEMENTS`, `DS2_STREETS`, `DS2_BIKE_STATIONS`, and `DS2_GEO`. The chart's `values.yaml` must declare each of them, with empty values.
 - Any confirmed endpoint-specific settings, such as `MEASUREMENTS_TIME_FILTER` or `AUTH_SCHEME`.
 
 The blank entries in the committed chart are placeholders, not working credentials. Keep real values out of the image, chart ZIP, and public issue. Use the exact deployment that passed local tests. Inside a container, `localhost` refers to the container itself; accessing local Ollama requires an address reachable from that environment.

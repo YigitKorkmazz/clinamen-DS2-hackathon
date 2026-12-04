@@ -1,8 +1,8 @@
 """The Slovenian (Murska Sobota) datasets from the hackathon brief.
 
-On the day the hackathon Catalogue offered no air-sensor list and no traffic-counter list: without
-those two URLs the sensor list is derived from the measurements (see repository.py) and traffic is
-read from all counters together.
+The air-sensor and traffic-counter lists supply names and GeoJSON Point positions. Without those
+two URLs the sensor list is derived from measurements (see repository.py) and traffic is read from
+all reporting counters together.
 
 Each dataset gets its own endpoint URL and its own token from the DS2 Local
 Catalog on the day ("Fetch Data" -> API Access Details). They are configured as

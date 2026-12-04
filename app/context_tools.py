@@ -458,11 +458,14 @@ class ContextTools:
             sensors = []
         if not any((districts, settlements, streets, stations)):
             raise ToolError("None of the place datasets could be read.")
-        placed = [s for s in sensors if s.area]
+        placed = [s for s in sensors if s.area or not self.repo.sensors_are_derived]
         if place and all(word in KIND_WORDS for word in re.findall(r"\w+", fold(place))):
             place = None  # otherwise 'bike' would find only the station called "Bike Center"
         notes = {"bike_availability": "not_in_the_data (only the station names and number of slots)",
-                 "coordinates": "no coordinates for sensors, traffic counters or bike stations"}
+                 "sensor_coordinates": "available" if any(s.lat is not None and s.lon is not None for s in sensors)
+                                       else "not_in_the_data",
+                 "counter_locations": "in_the_counter_list" if self.repo.has("traffic_counters") else "not_in_the_data",
+                 "bike_station_coordinates": "not_in_the_data"}
         if place:
             return self._one_place(place, districts, settlements, streets, stations, placed, notes)
 
@@ -503,7 +506,7 @@ class ContextTools:
     def _sensor_places(self, sensors: list[Sensor]) -> list[dict[str, str]]:
         for s in sensors:
             self._add_sensor(s)
-        return [{"sensor_name": s.name, "place": s.area, **({"place_status": s.place_status} if s.place_status else {})}
+        return [{"sensor_name": s.name, "place": s.area or s.name, **({"place_status": s.place_status} if s.place_status else {})}
                 for s in sensors]
 
     def _one_place(self, place, districts, settlements, streets, stations, placed, notes) -> dict[str, Any]:
@@ -539,10 +542,11 @@ class ContextTools:
             out["bike_stations_matching"] = len(near)
             facts.append("Bike-hire stations matching: " + "; ".join(
                 f"{b.municipality} - {b.place}" + (f" ({b.slots} slots)" if b.slots is not None else "") for b in near[:MAX_LISTED]) + ".")
-        here = [s for s in placed if hit(s.area)]
+        here = [s for s in placed if hit(s.area or s.name)]
         if here:
             out["air_sensors"] = self._sensor_places(here)
-            facts += [f"{s.name} is thought to be in {s.area}" + (" (unconfirmed)." if s.place_status else ".") for s in here]
+            facts += [f"{s.name} is thought to be in {s.area} (unconfirmed)." if s.place_status
+                      else f"The sensor catalogue lists {s.name} (id {s.id})." for s in here]
         if not facts:
             out["status"] = "not_found"
             out["known_districts"] = [d.name for d in districts]
