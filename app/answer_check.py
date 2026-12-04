@@ -98,19 +98,38 @@ CLAIMS_INCOMPLETE = {
     "el": ("ελλιπ", " δεν ειναι πληρ"),
     "ro": ("incomplet", " nu este completa ", " nu e completa "),
 }
-# Any wording that admits data is incomplete.
-INCOMPLETE_WORDS = {
-    "en": ("incomplete", "not complete", "missing", "gap", "partial", "too few", "fewer"),
-    "sl": ("nepopoln", " ni popoln", "manjka", "vrzel", " delno", " le del", " samo del", "premalo"),
-    "hu": ("hianyos", " nem teljes", "hiany", "reszben", "egy resze", " keves ", " kevesebb adat", " kevesebb meres",
-           " kevesebb mint 75"),
-    "de": ("unvollstandig", " nicht vollstandig", " fehlt", " fehlen", " fehlend", " fehlwert", " nur ein teil",
-           "teilweise", "lucke", "zu wenig"),
-    "it": ("incomplet", "mancan", " manca", "parzial", "solo una parte", "lacun", "troppo poch"),
-    "fr": ("incomplet", "manqu", "partiel", "une partie", "lacune", "trop peu"),
-    "tr": ("eksik", "kısm", " bir bolum", "tamamlanmamıs", "yetersiz", "bosluk"),
-    "el": ("ελλιπ", " δεν ειναι πληρ", " λειπ", "ελλειπ", "ελλειψ", " μερος", " μερικ", " κενα"),
-    "ro": ("incomplet", " nu este complet", " lips", "doar o parte", "partial", "prea putin"),
+# A read that stopped early is admitted only by a sentence that says the data could be read just in part: one
+# word from each table ("only part of the data could be read"). Few readings, gaps or missing values say what a
+# sensor sent, not what the read got, so they do not count. Reading words are whole forms where a stem would
+# also catch "readings" (letture, citiri, okumalar).
+PARTLY_WORDS = {
+    "en": ("only part", "only some", "partly", "partial", "not all", "not every", "not fully", "not completely",
+           "incomplete", "only a portion", "stopped early"),
+    "sl": (" le del", " samo del", " delno", " deloma", "nepopoln", " ne vseh", " ne vsi "),
+    "hu": ("csak egy resz", "csak resz", "egy reszet", "egy resze", "reszben", "reszleges", " nem teljes", "hianyos",
+           " nem minden", " nem az osszes"),
+    "de": (" nur ein teil", " nur teil", "teilweise", "unvollstandig", " nicht vollstandig", " nicht alle",
+           " nicht komplett"),
+    "it": ("solo una parte", "solo parte", "soltanto una parte", " in parte", "parzial", "incomplet", " non tutti",
+           " non tutte", " non completamente", " non del tutto"),
+    "fr": ("une partie", " en partie", "partiel", "incomplet", " pas toutes", " pas tous", " pas entierement",
+           " pas completement"),
+    "tr": ("kısm", " bir bolum", "eksik", "tamamlanmamıs", "tamamı degil", "hepsi degil", "yalnızca bir",
+           "sadece bir"),
+    "el": (" μερος", " μερικ", "εν μερει", "ελλιπ", " οχι ολα", " οχι ολες", " οχι ολοι", " οχι πληρως"),
+    "ro": (" o parte", "partial", " in parte", "incomplet", " nu toate", " nu tot"),
+}
+READ_WORDS = {
+    "en": (" read ", " retriev", " loaded", " fetched", " download"),
+    "sl": ("prebra", "nalozen", "nalozil", "pridoblj", "pridobi", "prenesen", "prenesl", " branje", " branja"),
+    "hu": ("olvas", "letolt", "lekerd", "lekert", "betolt"),
+    "de": ("gelesen", " lesen", "abgerufen", " abrufen", "geladen", " laden"),
+    "it": (" letta ", " letto ", " letti ", " lette ", " leggere", "lettura dei dati", "recuperat", "caricat",
+           "scaricat"),
+    "fr": (" lue ", " lues ", " lu ", " lus ", " lire ", "lecture des donnees", "recuper", " charge", "telecharg"),
+    "tr": ("okun", "okuyab", "okuyama", "yuklen", "indiril", "alınab", "alınama"),
+    "el": ("διαβαστ", "διαβασ", "αναγνωσ", "ανακτ", "φορτωθ", "φορτωσ", "ληφθ"),
+    "ro": (" citit", " citi ", "citirea datelor", "preluat", "incarcat", "descarcat"),
 }
 # "daily" or "24-hour" in any supported language.
 DAILY_WORDS = ("daily", "24", "dnevn", " napi", "taglich", "tages", "giornalier", "journali", "gunluk", "ημερησ", "zilnic")
@@ -498,6 +517,7 @@ def _summaries(results: list[Any]) -> list[tuple[float, set[float], set[float]]]
 
 
 def _exceedances_now(results: list[Any]) -> set[int]:
+    """Day or hour counts above a limit in force now, also those seen only in the records that were read."""
     counts = set()
     for r in results:
         if not isinstance(r, dict):
@@ -505,10 +525,17 @@ def _exceedances_now(results: list[Any]) -> set[int]:
         rows = [r["summary"]] if isinstance(r.get("summary"), dict) else []
         rows += _ranking_rows(r)
         rows += r.get("limit_checks_by_sensor", [])
+        rows += r.get("sensors_with_too_few_readings", [])
         for row in rows:
             for c in _limit_checks(row) if isinstance(row, dict) else []:
                 n = c.get("days_above", c.get("hours_above", 0))
                 if c.get("in_force") == "now" and n:
+                    counts.add(int(n))
+        # too few to rank: past the rows shown, every sensor above a limit is listed here
+        for entry in r.get("limit_results_of_all_sensors", []):
+            for sensor in entry.get("sensors_above", []) if entry.get("in_force") == "now" else []:
+                plain = {k.removesuffix(IN_RECORDS_READ): v for k, v in sensor.items()}
+                if n := plain.get("days_above", plain.get("hours_above", 0)):
                     counts.add(int(n))
     return counts
 
@@ -961,16 +988,21 @@ def check_answer(
                 "The comparison is not complete: " + listed
                 + " has too few readings. Say that the comparison is incomplete and name that sensor.", listed))
 
-    # 3a. a read that stopped early must be admitted (any wording of "incomplete", or the record counts)
+    # 3a. a read that stopped early must be admitted: a sentence saying only part of the data could be read,
+    #     or the record counts. "Too few readings" is about the sensors, not the read, and does not count.
     if any(isinstance(r, dict) and r.get("data_read_incomplete") for r in g.current_results):
         counts = {v for r in g.current_results if isinstance(r, dict) and r.get("data_read_incomplete")
                   for f in (r.get("facts") or []) if f.startswith("WARNING:")
                   for m in NUMBER.finditer(f) for v in _readings(m.group(0))}
         answer_numbers = {v for m in NUMBER.finditer(text) for v in _readings(m.group(0))}
-        if not (any(w in spaced for w in _words(INCOMPLETE_WORDS, language)) or counts & answer_numbers):
+        partly, read = _words(PARTLY_WORDS, language), _words(READ_WORDS, language)
+        admitted = any(any(w in s for w in partly) and any(w in s for w in read)
+                       for s in map(_spaced, _sentences(answer)))
+        if not (admitted or counts & answer_numbers):
             problems.append(Problem("partial_read",
                 "Only part of the measurement data could be read (see the WARNING fact). Say so before anything "
-                "else and do not present counts of days over a limit as certain."))
+                "else, in those words: that a sensor has few readings is not the same thing. Do not present counts "
+                "of days over a limit as certain."))
 
     # 3b. a listed ranking must keep the computed order
     for r in g.current_results:

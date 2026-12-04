@@ -303,3 +303,111 @@ def test_confirmed_units_drop_the_caveat_and_results_without_limits_never_get_it
     tools.limits = {**tools.limits, "units_confirmed": True}
     result = tools.compare_sensors("pm10", start_date="2026-11-08", end_date="2026-11-08")
     assert "unit_assumed" not in result and not any(f.startswith("Units:") for f in result["facts"])
+
+
+# ---- too few to rank, more sensors than rows: no limit result is lost or settled -------------------------
+
+THIN_NAMES = [f"Sensor {c}" for c in "ABCDEFGHIJKL"]  # twelve; Sensor K, the 11th, is past the ten rows
+
+
+class ManyThinRepository(OneDayRepository):
+    """Twelve sensors with one judged day each in a week (too few to rank); only Sensor K is above the PM10 limit."""
+
+    def sensors(self):
+        return [Sensor(str(i), name, None, None, None, ["pm10"]) for i, name in enumerate(THIN_NAMES, 1)], self.source
+
+    def measurements(self, start, end, sensor_ids=None):
+        first = datetime(2026, 11, 9, 23, tzinfo=UTC)
+        rows = [Measurement(first + timedelta(hours=h), str(i), {"pm10": 100.0 if i == 11 else 30.0})
+                for i in range(1, 13) for h in range(23)]
+        return [m for m in rows if sensor_ids is None or m.sensor_id in sensor_ids], self.source
+
+
+def many_thin(tmp_path, truncated):
+    tools = AirQualityTools(ManyThinRepository(truncated), Settings(llm_provider="test", cache_dir=tmp_path), Evidence())
+    return tools, tools.compare_sensors("pm10", start_date="2026-11-08", end_date="2026-11-14")
+
+
+def limit_now(result):
+    return next(e for e in result["limit_results_of_all_sensors"] if e["in_force"] == "now")
+
+
+def test_too_few_to_rank_after_a_partial_read_keeps_an_exceedance_past_the_tenth_sensor(tmp_path):
+    import json
+    _, result = many_thin(tmp_path, truncated=True)
+    assert result["status"] == "too_few_readings_to_rank" and result["data_read_incomplete"] is True
+    assert "Sensor K" not in {r["sensor_name"] for r in result["sensors_with_too_few_readings"]}
+    assert "Sensor K" in json.dumps(result)  # the model's result, not only the fallback
+    now = limit_now(result)
+    assert now["certain"] is False and now["verdict"].endswith("_in_records_read")
+    assert now["sensors_above"] == [{"sensor_name": "Sensor K", "days_above_in_records_read": 1,
+                                     "days_evaluated_in_records_read": 1}]
+    assert now["sensors_judged_and_not_above"] == 11 and result["sensors_with_readings"] == 12
+    assert '"days_above"' not in json.dumps(result)
+
+
+def test_too_few_to_rank_after_a_full_read_keeps_an_exceedance_past_the_tenth_sensor(tmp_path):
+    _, result = many_thin(tmp_path, truncated=False)
+    assert "data_read_incomplete" not in result
+    assert any(f.startswith("Sensor K: EU daily limit 50") and "on 1 of 1 days" in f for f in result["facts"])
+    now = limit_now(result)
+    assert "certain" not in now and not now["verdict"].endswith("_in_records_read")
+    assert now["sensors_above"] == [{"sensor_name": "Sensor K", "days_above": 1, "days_evaluated": 1}]
+    assert now["sensors_judged_and_not_above"] == 11
+
+
+def test_the_count_of_quiet_sensors_is_not_settled_after_a_partial_read(tmp_path):
+    from app.tools import UNCERTAIN_LIMIT
+    quiet = "1 more sensor(s) were judged against the limits and were not above them."
+    tools, result = many_thin(tmp_path, truncated=True)
+    assert not any(f.endswith("were not above them.") for f in result["facts"])  # the model gets the count above
+    assert UNCERTAIN_LIMIT + quiet in tools.evidence.key_facts and quiet not in tools.evidence.key_facts
+    tools, result = many_thin(tmp_path, truncated=False)
+    assert quiet in result["facts"] and quiet in tools.evidence.key_facts  # a full read keeps it as it was
+
+
+def thin_codes(result, answer, language=None):
+    from tests.test_answer_check import history
+    from app.answer_check import check_answer
+    q = "Which sensor had the most PM10?"
+    return [p.code for p in check_answer(answer, q, history(q, result),
+                                         [{"tool": "compare_sensors", "args": {"pollutant": "pm10"}}],
+                                         asked_pollutants={"pm10"}, language=language)]
+
+
+def test_too_few_to_rank_answer_must_report_an_exceedance(tmp_path):
+    result = one_day_tools(tmp_path).compare_sensors("pm10", start_date="2026-11-08", end_date="2026-11-14")
+    assert "exceedance" in thin_codes(result, "There are too few readings to compare the sensors.")
+    assert "exceedance" not in thin_codes(result, "There are too few readings to rank the sensors. Sensor 1 was above "
+                                                  "the EU daily limit of 50 µg/m³ on 1 of 1 days.")
+
+
+@pytest.mark.parametrize("truncated", [False, True])
+def test_too_few_to_rank_answer_must_report_an_exceedance_past_the_tenth_sensor(tmp_path, truncated):
+    _, result = many_thin(tmp_path, truncated)
+    read = "Only part of the data could be read. " if truncated else ""
+    assert "exceedance" in thin_codes(result, read + "There are too few readings to compare the sensors.")
+    assert "exceedance" not in thin_codes(result, read + "There are too few readings to rank the sensors. In the "
+                                                  "records that were read, Sensor K was above the EU daily limit on 1 day.")
+
+
+SHORTAGE = {
+    "en": "There are too few readings to compare the sensors.",
+    "sl": "Meritev je premalo, nekatere manjkajo.",
+    "hu": "Túl kevés a mérés, sok adat hiányzik.",
+    "de": "Es gibt zu wenige Messwerte, einige fehlen.",
+    "it": "Ci sono troppo poche misure, alcune mancano.",
+    "fr": "Il y a trop peu de mesures, certaines manquent.",
+    "tr": "Ölçümler yetersiz, bazıları eksik.",
+    "el": "Λείπουν μετρήσεις, υπάρχουν κενά.",
+    "ro": "Sunt prea puține măsurători, unele lipsesc.",
+}
+
+
+@pytest.mark.parametrize("language", sorted(SHORTAGE))
+def test_a_partial_read_is_not_admitted_by_words_about_few_readings(tmp_path, language):
+    result = one_day_tools(tmp_path, truncated=True).compare_sensors("pm10", start_date="2026-11-08",
+                                                                     end_date="2026-11-14")
+    assert "partial_read" in thin_codes(result, SHORTAGE[language], language)
+    from tests.test_language_review import READ_IN_PART
+    assert "partial_read" not in thin_codes(result, READ_IN_PART[language] + " " + SHORTAGE[language], language)

@@ -175,12 +175,7 @@ READ_PARTLY = {"data_read_incomplete": True, "facts": ["WARNING: only part was r
     ("hu", "2026. november 14-én a forgalom kevesebb volt. Kevésbé volt szennyezett."),
     ("ro", "Pe 14. 11. graficul are formă de elipsă."),
     ("el", "Στις 14.11. ξεκίνησε ένας τριήμερος περίοδος."),
-])
-def test_unrelated_words_do_not_admit_a_partial_read(language, answer):
-    assert "partial_read" in codes(answer, language, READ_PARTLY)
-
-
-@pytest.mark.parametrize("language, answer", [
+    # few or missing readings are what a sensor sent, not what the read got
     ("de", "Am 14. November fehlen Werte."),
     ("de", "Ein paar Werte fehlen. Der 14. November ist betroffen."),
     ("hu", "2026. november 14-én kevés adat áll rendelkezésre."),
@@ -188,6 +183,19 @@ def test_unrelated_words_do_not_admit_a_partial_read(language, answer):
     ("ro", "Pe 14. 11. lipsesc câteva măsurători."),
     ("el", "Στις 14.11. λείπουν τιμές."),
     ("el", "Υπάρχει έλλειψη μετρήσεων στις 14.11."),
+    ("it", "Il 14.11. le letture sono parziali."),
+])
+def test_unrelated_words_do_not_admit_a_partial_read(language, answer):
+    assert "partial_read" in codes(answer, language, READ_PARTLY)
+
+
+@pytest.mark.parametrize("language, answer", [
+    ("de", "Am 14. November konnte nur ein Teil der Werte gelesen werden."),
+    ("de", "Ein paar Werte fehlen. Für den 14. November wurden die Daten nur teilweise abgerufen."),
+    ("hu", "2026. november 14-én az adatoknak csak egy részét sikerült beolvasni."),
+    ("hu", "Az adatokat csak részben sikerült letölteni."),
+    ("ro", "Pe 14. 11. doar o parte din date a putut fi citită."),
+    ("el", "Στις 14.11. διαβάστηκε μόνο μέρος των δεδομένων."),
     ("el", "Διαβάστηκε μόνο μέρος των δεδομένων."),
 ])
 def test_real_admissions_of_a_partial_read_pass(language, answer):
