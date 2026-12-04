@@ -338,10 +338,11 @@ class Grounding:
     def is_fresh(self, value: float) -> bool:
         return any(_same(value, a) for a in self.fresh)
 
-    def is_earlier_measurement(self, value: float) -> bool:
-        """A measured value of the data read so far (written with decimals, or a whole number of 10 or more),
-        and nothing else there: '7 days' or the limit 50 are not measurements."""
-        if value.is_integer() and value < 10:
+    def is_earlier_measurement(self, value: float, stated: bool = False) -> bool:
+        """A measured value of the data read so far, and nothing else there: the limit 50 is not a measurement.
+        A whole number below 10 counts only when the answer states it as a measurement (stated): such numbers
+        mostly count days or sensors, and through rounding '7 days' would otherwise match an earlier 7.4."""
+        if value.is_integer() and value < 10 and not stated:
             return False
         kinds = self.kinds_of(value)
         return bool(kinds) and "other" not in kinds
@@ -669,9 +670,26 @@ def _masked(sentence: str) -> str:
     return text
 
 
+def _labels(low: str, language: str | None) -> list[tuple[re.Match, str]]:
+    average, maximum = _label_pattern(AVERAGE_WORDS, language), _label_pattern(MAXIMUM_WORDS, language)
+    return [(m, "avg") for m in average.finditer(low)] + [(m, "max") for m in maximum.finditer(low)]
+
+
+def _label_of(n: re.Match, numbers: list[re.Match], labels: list[tuple[re.Match, str]]) -> str | None:
+    """'avg' or 'max': the nearest measure label that describes number n; None when no label does."""
+    best = None
+    for m, kind in labels:
+        gap = n.start() - m.end() if m.end() <= n.start() else m.start() - n.end() if m.start() >= n.end() else -1
+        lo, hi = (m.end(), n.start()) if m.end() <= n.start() else (n.end(), m.start())
+        if gap < 0 or gap > LABEL_REACH or any(lo <= o.start() < hi for o in numbers if o is not n):
+            continue  # overlapping, too far, or another number is closer to the label
+        if best is None or gap < best[0]:
+            best = (gap, kind)
+    return best[1] if best else None
+
+
 def mixed_up_numbers(answer: str, g: "Grounding", language: str | None) -> list[str]:
     """Numbers given as an average that the data has only as a maximum (or the other way round)."""
-    average, maximum = _label_pattern(AVERAGE_WORDS, language), _label_pattern(MAXIMUM_WORDS, language)
     out = []
     for sentence in _sentences(answer):
         text = _masked(sentence)
@@ -679,34 +697,63 @@ def mixed_up_numbers(answer: str, g: "Grounding", language: str | None) -> list[
         if len(low) != len(text):
             continue
         numbers = list(NUMBER.finditer(text))
-        labels = [(m, "avg") for m in average.finditer(low)] + [(m, "max") for m in maximum.finditer(low)]
+        labels = _labels(low, language)
         for n in numbers:
-            best = None
-            for m, kind in labels:
-                gap = n.start() - m.end() if m.end() <= n.start() else m.start() - n.end() if m.start() >= n.end() else -1
-                lo, hi = (m.end(), n.start()) if m.end() <= n.start() else (n.end(), m.start())
-                if gap < 0 or gap > LABEL_REACH or any(lo <= o.start() < hi for o in numbers if o is not n):
-                    continue  # overlapping, too far, or another number is closer to the label
-                if best is None or gap < best[0]:
-                    best = (gap, kind)
-            if best is None:
+            label = _label_of(n, numbers, labels)
+            if label is None:
                 continue
             for value in _readings(n.group(0)):
                 kinds = g.kinds_of(value)
                 if not kinds or "other" in kinds:
                     continue
-                if best[1] == "avg" and "avg" not in kinds or best[1] == "max" and "max" not in kinds:
+                if label == "avg" and "avg" not in kinds or label == "max" and "max" not in kinds:
                     out.append(n.group(0))
                     break
     return list(dict.fromkeys(out))
+
+
+# Right after a number: a concentration unit makes it a measurement; a word for what is counted makes it a
+# count ("7 days", "7-day", "1 sensor", "7 gün", "8 Stunden"). Accent-free stems, every supported language.
+UNIT_AFTER = re.compile(r"\s*(?:µg|μg|ug)\s*/", re.IGNORECASE)
+COUNT_AFTER = re.compile(
+    r"[\s-]*(?:day|hour|week|month|sensor|reading|station|time|counter|record"
+    r"|dan|dni|dnev|ur[aei]?(?!\w)|ur |tedn|senzor|meritev|mesec|postaj"
+    r"|nap|ora|het|szenzor|meres|honap|allomas"
+    r"|tag|stund|woche|monat|messung|messstation"
+    r"|giorn|or[ae](?!\w)|settiman|mes[ei](?!\w)|sensor|misur|stazion"
+    r"|jour|heure|semaine|mois|capteur|mesure"
+    r"|gun|saat|hafta|ay(?!\w)|olcum|istasyon"
+    r"|ημερ|ωρ|εβδομ|μην|αισθητ|μετρησ|σταθμ"
+    r"|zi(?:le)?(?!\w)|or[ae](?!\w)|saptaman|lun[ai]|senzor|masurat|statii)", re.IGNORECASE)
+
+
+def stated_measurements(answer: str, language: str | None) -> set[float]:
+    """Values the answer states as a measurement: followed by a concentration unit ('8 µg/m³'), or described
+    by a measure label ('the average was 8') and not counting something ('the average over 7 days')."""
+    out: set[float] = set()
+    for sentence in _sentences(answer):
+        plain, text = _plain(sentence), _masked(sentence)  # same length: the unit is read where NOISE blanked it
+        low = text.lower()
+        if len(low) != len(text):
+            continue
+        numbers = list(NUMBER.finditer(text))
+        labels = _labels(low, language)
+        for n in numbers:
+            rest = plain[n.end():]
+            if UNIT_AFTER.match(rest) or not COUNT_AFTER.match(rest) and _label_of(n, numbers, labels):
+                out.update(_readings(n.group(0)))
+    return out
 
 
 def misattributed_numbers(answer: str, g: "Grounding", sensor_names: list[str]) -> list[tuple[str, str]]:
     """(sensor, value) for a value given to the wrong sensor.
 
     A value that belongs to a sensor named in the same sentence must stand next to that name: the nearest name
-    before it or the nearest after it ("Rakičan averaged 31.4", "the 31.4 at Rakičan"). A sentence that names
-    one sensor and gives it only other sensors' values is wrong too ("Center averaged 31.4")."""
+    before it or the nearest after it ("Rakičan averaged 31.4", "the 31.4 at Rakičan"). The first value after a
+    name is that name's own, since the subject usually comes first ("Rakičan averaged 18.6, Center 18.6" gives
+    Center's value to Rakičan); not when the name already has its own value just before it ("the 31.4 at
+    Rakičan, against 18.6 at Center"). A sentence that names one sensor and gives it only other sensors' values
+    is wrong too ("Center averaged 31.4")."""
     names = [n for n in dict.fromkeys(sensor_names) if n and len(fold(n)) >= 3]
     out = []
     for sentence in _sentences(answer):
@@ -727,12 +774,26 @@ def misattributed_numbers(answer: str, g: "Grounding", sensor_names: list[str]) 
         named = {n for _, _, n in spans}
         values = [(m, g.owners_of(v)) for m in NUMBER.finditer(text) for v in _readings(m.group(0))[:1]]
         measured = [(m, o) for m, o in values if o and None not in o]
-        for m, owners in measured:
-            if not owners & named:
-                continue  # a sensor this sentence does not name: nothing to compare it with
+        # Values of a sensor this sentence does not name have nothing to be compared with.
+        relevant = [(m, o) for m, o in measured if o & named]
+        preceding, following = [], []  # per name: the values between it and the name before / after it
+        for i, (a, b, _) in enumerate(spans):
+            start, end = spans[i - 1][1] if i else 0, spans[i + 1][0] if i + 1 < len(spans) else len(text)
+            preceding.append([(m, o) for m, o in relevant if start <= m.start() and m.end() <= a])
+            following.append([m for m, o in relevant if b <= m.start() and m.end() <= end])
+        claimed: dict[int, str] = {}  # start of a value -> the name it must belong to
+        for i, (_, _, name) in enumerate(spans):
+            if not following[i] or preceding[i] and name in preceding[i][-1][1]:
+                continue
+            # When the next name has no value after it, "above the 18.6 at Center" reads just as well.
+            if i + 1 == len(spans) or following[i + 1]:
+                claimed[following[i][0].start()] = name
+        for m, owners in relevant:
             before = [n for a, b, n in spans if b <= m.start()]
             after = [n for a, b, n in spans if a >= m.end()]
             beside = {x for x in (before[-1] if before else None, after[0] if after else None) if x}
+            if m.start() in claimed:
+                beside = {claimed[m.start()]}
             if not owners & beside:
                 out.append((next(iter(beside)) if beside else spans[0][2], m.group(0)))
                 break
@@ -820,9 +881,10 @@ def check_answer(
 
     # 1a. a failed data request: numbers that only an earlier turn's data holds are not this answer's
     if g.request_failed:
+        stated = stated_measurements(answer, language)
         stale = [m.group(0) for m in NUMBER.finditer(text)
                  if not any(g.is_fresh(v) for v in _readings(m.group(0)))
-                 and any(g.is_earlier_measurement(v) for v in _readings(m.group(0)))]
+                 and any(g.is_earlier_measurement(v, v in stated) for v in _readings(m.group(0)))]
         if stale:
             listed = ", ".join(dict.fromkeys(stale))
             problems.append(Problem("stale_numbers",

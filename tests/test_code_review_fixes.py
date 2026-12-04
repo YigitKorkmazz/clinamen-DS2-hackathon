@@ -79,6 +79,70 @@ def test_a_value_of_another_sensor_is_rejected():
     assert check_answer(contrast, q, history(q, RANKING), COMPARE, language="en") == []
 
 
+def test_the_first_value_after_a_name_is_that_names_own():
+    """A value between two names was accepted for either; "Rakičan averaged 18.6" gave Center's value to Rakičan."""
+    q = "Which sensor had the highest PM10 in the latest week?"
+    for wrong, lang in (("Rakičan averaged 18.6, while Center averaged 18.6.", "en"),
+                        ("Rakičan averaged 18.6 µg/m³ and Center averaged 31.4 µg/m³.", "en"),
+                        ("Rakičan (18.6 µg/m³) and Center (31.4 µg/m³) were compared.", "en"),
+                        ("At Rakičan the average was 18.6 µg/m³, and at Center 31.4 µg/m³.", "en"),
+                        ("The 18.6 µg/m³ at Rakičan compares with 31.4 µg/m³ at Center.", "en"),
+                        ("Rakičan'da ortalama 18,6, Center'da 31,4 idi.", "tr"),
+                        ("Rakičan'da ortalama 18,6 µg/m³ iken Center'da da 18,6 µg/m³ idi.", "tr")):
+        assert "sensor_value" in codes(check_answer(wrong, q, history(q, RANKING), COMPARE, language=lang)), wrong
+    for right, lang in (("Rakičan averaged 31.4 µg/m³ and Center averaged 18.6 µg/m³.", "en"),
+                        ("Rakičan (31.4 µg/m³) and Center (18.6 µg/m³) were compared.", "en"),
+                        ("Center averaged 18.6 µg/m³, well below the 31.4 µg/m³ at Rakičan.", "en"),
+                        ("Rakičan peaked at 77.2 µg/m³, Center at 44.1 µg/m³.", "en"),
+                        ("Center averaged 18.6 µg/m³, against 31.4 µg/m³ at the top sensor.", "en"),
+                        ("The 31.4 µg/m³ at Rakičan compares with 18.6 µg/m³ at Center.", "en"),
+                        ("Rakičan averaged 31.4 µg/m³ and peaked at 77.2 µg/m³, while Center averaged 18.6 µg/m³.", "en"),
+                        ("Rakičan was well above the 18.6 µg/m³ measured at Center.", "en"),
+                        ("Rakičan'da ortalama 31,4, Center'da 18,6 idi.", "tr"),
+                        ("In Rakičan lag der Durchschnitt bei 31,4 µg/m³, in Center bei 18,6 µg/m³.", "de")):
+        assert check_answer(right, q, history(q, RANKING), COMPARE, language=lang) == [], right
+    # A numbered list: the list numbers and the ids in brackets are not values.
+    listed = {"comparison_is_complete": True, "ranked_by": "period_average", "ranking_by_period_average": [
+        {"sensor_id": "5418", "sensor_name": "Ciril Metodova ulica", "period_average": 63.3},
+        *RANKING["ranking_by_period_average"]]}
+    right = ("1. Ciril Metodova ulica (5418): 63.3 µg/m³\n2. Rakičan (5416): 31.4 µg/m³\n"
+             "3. Center (5410): 18.6 µg/m³")
+    assert check_answer(right, q, history(q, listed), COMPARE, language="en") == []
+    wrong = right.replace("63.3", "x").replace("31.4", "63.3").replace("x", "31.4")
+    assert "sensor_value" in codes(check_answer(wrong, q, history(q, listed), COMPARE, language="en"))
+
+
+def test_after_a_failed_request_small_earlier_numbers_are_not_the_answer():
+    """Whole numbers below 10 were never stale, so an earlier average of 8 or 0 passed as the new one."""
+    q = "And in the week before?"
+    failed = {"error": "Data could not be retrieved: the Connector did not answer."}
+
+    def problems(answer, average, language="en"):
+        earlier = [("What was PM10 at Rakičan?", {**SUMMARY, "summary": {**SUMMARY["summary"], "period_average": average}})]
+        return codes(check_answer(answer, q, history(q, failed, earlier=earlier), CALL, language=language))
+
+    for answer, average, language in (("The average was 8 µg/m³.", 8, "en"), ("The average was 0 µg/m³.", 0, "en"),
+                                      ("The average was 8.", 8, "en"), ("Rakičan: 8 µg/m³.", 8, "en"),
+                                      ("The average was 8 µg/m³.", 8.3, "en"),  # rounded
+                                      ("Povprečje je bilo 0 µg/m³.", 0, "sl"), ("Az átlag 8 µg/m³ volt.", 8, "hu"),
+                                      # a word that counts nothing does not make it a count
+                                      ("The average was 8 at Rakičan.", 8, "en"),
+                                      ("The average was 8 and the maximum stayed low.", 8, "en"),
+                                      ("Önceki haftanın ortalaması 8 idi.", 8, "tr"), ("Az átlag 8 volt.", 8, "hu"),
+                                      ("Der Durchschnitt lag bei 8 im Mittel.", 8, "de")):
+        assert "stale_numbers" in problems(answer, average, language), (answer, average)
+    # A small number that counts something is not a measurement, even next to "average" (7 ~ 7.4, 1 ~ 1.2).
+    for answer, average in (("The data for the last 7 days could not be read.", 7.4),
+                            ("The average for the last 7 days could not be computed.", 7.4),
+                            ("The 7-day average could not be computed.", 7.4),
+                            ("Only 1 sensor answered before the error, so there is no average.", 1.2)):
+        assert problems(answer, average) == set(), answer
+    for answer, language in (("Son 7 günün ortalaması hesaplanamadı.", "tr"),
+                             ("Der Durchschnitt der letzten 7 Tage konnte nicht berechnet werden.", "de"),
+                             ("Povprečja zadnjih 7 dni ni bilo mogoče izračunati.", "sl")):
+        assert problems(answer, 7.4, language) == set(), answer
+
+
 def test_after_a_failed_request_earlier_numbers_are_not_the_answer():
     q = "And in the week before?"
     earlier = [("What was PM10 at Rakičan in the latest week?", SUMMARY)]
