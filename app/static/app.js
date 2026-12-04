@@ -1220,6 +1220,9 @@
 
   function renderEvidence(turn) {
     const ev = turn.evidence;
+    const datasets = [...new Map(ev.sources.map((s) => [s.dataset, s])).values()];
+    const sourceSummary = datasets.length
+      ? `<section class="answer-sources" aria-label="${esc(i18n("dataSources"))}"><h3>${esc(i18n("dataSources"))}</h3><ul>${datasets.map((s) => `<li>${esc(s.title || s.catalog_id || s.dataset)}</li>`).join("")}</ul></section>` : "";
     const parts = [];
     const choices = { ...turn.settled };
     if (!choices.period && ev.periods.length) choices.period = ev.periods.map((p) => `${p.start} → ${p.end}`).join("; ");
@@ -1241,8 +1244,8 @@
     if (ev.answer_checks && ev.answer_checks.length) parts.push(`<div class="ev-block"><h3>${esc(i18n("answerChecks"))}</h3><p class="fine">${esc(i18n("answerChecksNote"))}</p><ul class="facts">${ev.answer_checks.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
     if (ev.tool_calls.length) parts.push(`<div class="ev-block steps"><h3>${esc(i18n("agentSteps"))}</h3>${ev.tool_calls.map((t) => `<code>${esc(t.tool)}(${esc(JSON.stringify(t.args))})</code>`).join("")}</div>`);
     if (turn.steps?.length) parts.push(`<div class="ev-block"><h3>${esc(i18n("activity"))}</h3>${stepList(turn.steps)}</div>`);
-    return `<section class="answer-data" aria-label="${esc(i18n("dataBehind"))}">${summary}${charts}${map}
-      <details class="answer-details"><summary>${icon.layers}${esc(i18n("detailsSummary", { n: ev.sources.length }))}</summary><div class="details-body">${parts.join("") || esc(i18n("noSources"))}</div></details></section>`;
+    return `<section class="answer-data" aria-label="${esc(i18n("dataBehind"))}">${sourceSummary}${summary}${charts}${map}
+      <details class="answer-details"><summary>${icon.layers}${esc(i18n("detailsSummary", { n: datasets.length }))}</summary><div class="details-body">${parts.join("") || esc(i18n("noSources"))}</div></details></section>`;
   }
 
   // ---- actions ------------------------------------------------------------------------

@@ -101,7 +101,7 @@ def test_unknown_or_wrong_sensor_is_an_error():
 
 
 def test_districts_are_ranked_and_gaps_are_named():
-    out = make_tools().compare_districts("pm10", weeks_before_latest=0)
+    out = make_tools().compare_districts("pm10", weeks_before_latest=0, include_traffic=True)
     assert [r["district"] for r in out["districts"]] == ["Center", "Černelavci", "Rakičan", "Bakovci", "Krog"]
     assert out["districts"][0]["value"] == 27.4
     assert out["districts_without_sensor"] == ["Park"]

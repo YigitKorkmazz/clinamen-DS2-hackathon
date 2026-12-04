@@ -21,6 +21,7 @@ from app.evidence_text import check_note
 from app.localization import ui_text
 from app.timeutil import cet_date
 from app.tools import AirQualityTools
+from app.context_tools import PlaceKind
 
 INSTRUCTIONS = """\
 You help residents and city officers of Murska Sobota (Slovenia) understand air quality data
@@ -39,6 +40,8 @@ How to work:
 - Use check_data_quality when the user asks whether the data or a sensor can be trusted, about gaps, faulty
   readings or sensors that stopped reporting. Use summarize_traffic for questions about traffic itself. Use
   describe_places for districts, settlements, streets and bike-hire stations.
+- For describe_places, choose kind to match the question (bike_stations, streets, districts,
+  settlements or sensors). Use all only for a broad overview or a question spanning several kinds.
 - If the data has no counter locations, check_traffic adds all reporting counters together: say that this is
   traffic in the town as a whole, not next to the sensor.
 - A result with traffic_coverage.stops_before_air_data: say until which date (data_ends) traffic counts exist.
@@ -317,9 +320,10 @@ def compare_districts(
     start_date: str | None = None,
     end_date: str | None = None,
     rank_by: str | None = None,
+    include_traffic: bool = False,
 ) -> dict:
     """Compare city districts for one pollutant: which sensors lie in each district, the district values,
-    districts without a sensor, and how much traffic is counted there.
+    districts without a sensor, and optionally how much traffic is counted there.
 
     Args:
         pollutant: Pollutant code: pm10, pm25, no2, o3 or pm1.
@@ -327,9 +331,10 @@ def compare_districts(
         start_date: Only when the user gives dates: first day, YYYY-MM-DD.
         end_date: Only when the user gives dates: last day, YYYY-MM-DD.
         rank_by: "period_average" (average over the period) or "highest_hourly" (single highest hourly reading).
+        include_traffic: True only when the user also asks about district traffic counts.
     """
     return _call_tool(ctx, "compare_districts", ctx.deps.tools.compare_districts,
-                      pollutant, start_date, end_date, weeks_before_latest, rank_by)
+                      pollutant, start_date, end_date, weeks_before_latest, rank_by, include_traffic)
 
 
 @agent.tool
@@ -373,14 +378,15 @@ def summarize_traffic(
 
 
 @agent.tool
-def describe_places(ctx: RunContext[AgentDeps], place: str | None = None) -> dict:
+def describe_places(ctx: RunContext[AgentDeps], place: str | None = None, kind: PlaceKind = "all") -> dict:
     """City districts, settlements, streets and bike-hire stations, and which air sensors have a known place.
 
     Args:
         place: Optional proper name of a district, settlement, street, town or bike station, never a kind of thing
             such as "bike stations". For the bike stations of a town, give the town's name. Omit for an overview.
+        kind: Only the kind asked about: bike_stations, streets, districts, settlements, sensors, or all for an overview.
     """
-    return _call_tool(ctx, "describe_places", ctx.deps.tools.describe_places, place)
+    return _call_tool(ctx, "describe_places", ctx.deps.tools.describe_places, place, kind)
 
 
 def build_model(settings: Settings, model_name: str | None = None) -> tuple[Model, ModelSettings]:

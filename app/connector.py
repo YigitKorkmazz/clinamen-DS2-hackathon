@@ -234,6 +234,7 @@ class ConnectorClient:
         record = SourceRecord(
             dataset=key,
             catalog_id=DATASETS[key].catalog_id,
+            title=DATASETS[key].title,
             origin=origin,
             fetched_at=datetime.fromisoformat(payload["fetched_at"]),
             endpoint=url,

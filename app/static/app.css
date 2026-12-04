@@ -297,6 +297,10 @@ svg { display: block; }
 }
 
 .answer-data { margin-top: 20px; min-width: 0; }
+.answer-sources { margin-bottom: 16px; }
+.answer-sources h3 { margin: 0 0 7px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.answer-sources ul { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.answer-sources li { padding: 4px 9px; border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--teal); background: var(--surface); font-size: 12px; }
 .answer-context { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; margin: 0; padding: 16px 0; border-top: 1px solid var(--line); }
 .answer-context dt { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .answer-context dd { margin: 2px 0 0; font-size: 14px; line-height: 1.5; }

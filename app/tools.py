@@ -166,6 +166,7 @@ class AirQualityTools(ContextTools):
         end_date: str | None = None,
         weeks_before_latest: int | None = None,
         rank_by: str | None = None,
+        include_traffic: bool = False,
     ) -> dict[str, Any]:
         try:
             rank_key = clean_rank_by(rank_by)
@@ -181,6 +182,7 @@ class AirQualityTools(ContextTools):
         if refusal := self._normalize(args) or self._gate("compare_districts", args):
             return refusal
         args["rank_by"] = args["rank_by"] or "period_average"
+        args["include_traffic"] = include_traffic
         return self._run("compare_districts", args, self._compare_districts, *args.values())
 
     @staticmethod
@@ -393,7 +395,7 @@ class AirQualityTools(ContextTools):
                 order = {row["sensor_id"]: i for i, row in enumerate(rows)}
                 chart_input.sort(key=lambda item: order[item[0].id])
                 chart_input = chart_input[:MAX_CHART_SENSORS]
-                self.evidence.warn(self._text("chart_top", shown=MAX_CHART_SENSORS, total=len(sensors)))
+                self.evidence.warn(self._text("chart_top", shown=MAX_CHART_SENSORS, total=len(rows)))
             # a ranking by single hourly values is only visible on an hourly chart
             hourly = rank_by == "highest_hourly" and end - start <= timedelta(days=HOURLY_PEAK_CHART_MAX_DAYS)
             self._chart(key, start, end, chart_input, force_hourly=hourly)
@@ -571,7 +573,8 @@ class AirQualityTools(ContextTools):
             **({"data_read_incomplete": True} if incomplete else {}),
         }
 
-    def _compare_districts(self, pollutant, start_date, end_date, weeks_back, rank_by="period_average") -> dict[str, Any]:
+    def _compare_districts(self, pollutant, start_date, end_date, weeks_back, rank_by="period_average",
+                           include_traffic=False) -> dict[str, Any]:
         key = self._pollutant(pollutant)
         info = self.limits["pollutants"][key]
         unit, name = info["unit"], info["name"]
@@ -597,7 +600,7 @@ class AirQualityTools(ContextTools):
                 chart_input.append((Sensor(s.id, f"{home[s.id].name}: {s.name}", s.area, s.lat, s.lon), series))
         self.evidence.add_period(analysis.fmt_time(start), analysis.fmt_time(end))
 
-        traffic = self._district_traffic(start, end, districts)
+        traffic = self._district_traffic(start, end, districts) if include_traffic else {}
         out_rows, weak, without_data = [], [], []
         for d in districts:
             members = [s for s in placed if home[s.id].id == d.id]
@@ -690,6 +693,9 @@ class AirQualityTools(ContextTools):
     def _districts(self) -> list[District]:
         districts, source = self.repo.districts()
         self._note_source(source)
+        for district in districts:
+            if outline_source := self.repo.outline_sources.get(district.id):
+                self._note_source(outline_source)
         if not districts:
             raise ToolError("The district dataset returned no districts.")
         return districts
@@ -737,10 +743,9 @@ class AirQualityTools(ContextTools):
             sensors = self._all_sensors()
             if all(s.lat is None and self.repo.sensors_are_derived for s in sensors):
                 return {}  # nothing to place: do not fetch the outlines
-            districts, source = self.repo.districts()
-        except (DataSourceError, DatasetNotConfigured):
+            districts = self._districts()
+        except (DataSourceError, DatasetNotConfigured, ToolError):
             return {}
-        self._note_source(source)
         out = {}
         for s in self._all_sensors():
             if d := self._district_of(s.lat, s.lon, s.area, districts):
@@ -819,9 +824,6 @@ class AirQualityTools(ContextTools):
         self.evidence.tool_calls.append({"tool": name, "args": {k: v for k, v in args.items() if v is not None}})
         try:
             result = fn(*fn_args)
-            if name in ("find_sensors", "describe_places", "compare_districts"):
-                for source in self.repo.outline_sources.values():
-                    self._note_source(source)
             if name != "find_sensors":
                 self.analysis_ran = True
             return result

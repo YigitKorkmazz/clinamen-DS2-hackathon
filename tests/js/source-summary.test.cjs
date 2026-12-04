@@ -1,0 +1,21 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const app = fs.readFileSync('app/static/app.js', 'utf8');
+const start = app.indexOf('  function renderEvidence(turn) {');
+const end = app.indexOf('  // ---- actions', start);
+const esc = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const context = {window: {}, esc, icon: {layers: ''}, CHOICE: {}, fmtTime: x => x,
+  i18n: (key, args = {}) => key === 'detailsSummary' ? `${args.n} sources` : key};
+vm.createContext(context);
+vm.runInContext(app.slice(start, end), context);
+const source = {dataset: 'bike_stations', title: 'Bike stations <safe>', catalog_id: 'bikes', endpoint: 'https://example.test',
+  fetched_at: '', params: {}, records: 2, total_available: null};
+const evidence = {sources: [source, {...source, params: {page: 2}}], sensors: [], periods: [], charts: [], tool_calls: []};
+const html = context.renderEvidence({evidence, settled: {}});
+assert.match(html, /class="answer-sources"/);
+assert.match(html, /1 sources/);
+assert.equal((html.match(/Bike stations &lt;safe&gt;/g) || []).length, 1, 'one visible label per dataset');
+assert.doesNotMatch(html, /<safe>|air_sensors|city_districts/);
+assert.doesNotMatch(context.renderEvidence({evidence: {...evidence, sources: []}}), /class="answer-sources"/);
+console.log('source summaries contain only returned datasets, deduplicate requests and escape labels');
