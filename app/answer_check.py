@@ -608,7 +608,7 @@ def check_answer(
 
     # 0. a tool call written as text instead of made
     if re.search(r'"(name|parameters|arguments)"\s*:', answer) or re.search(r"\b(compare_sensors|summarize_air_quality|find_sensors|check_traffic|compare_districts"
-                                                                           r"|check_data_quality|summarize_traffic|describe_places|ask_user)\b", answer):
+                                                                           r"|check_data_quality|summarize_traffic|describe_places|air_overview|describe_data|ask_user)\b", answer):
         problems.append(Problem("tool_as_text", "You wrote a tool call as text. Call the tool instead, then answer in plain words."))
 
     # 1. numbers must come from the data or the question

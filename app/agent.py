@@ -1,4 +1,4 @@
-"""One Pydantic AI agent with eight tools. The model picks tools and explains
+"""One Pydantic AI agent with ten tools. The model picks tools and explains
 results; numbers, sources and timestamps come from the tools (see tools.py),
 and the final answer is checked against the tool results (answer_check.py).
 
@@ -42,6 +42,21 @@ How to work:
   describe_places for districts, settlements, streets and bike-hire stations.
 - For describe_places, choose kind to match the question (bike_stations, streets, districts,
   settlements or sensors). Use all only for a broad overview or a question spanning several kinds.
+- Use air_overview when the settled details say "general overview of the air": how the air is, whether it is fine
+  to be outside or to jog, a briefing. Lead with a plain answer drawn from the limit verdicts and the latest day,
+  then name the highest sensor. Call it the most recent data only when the period was assumed. Say in one short sentence what the app chose for the user
+  (chosen_by_the_app_because_the_user_did_not: the particle sizes, all sensors, and an assumed period) and that
+  they can ask for one pollutant or sensor. Give the numbers of sensors above, not above and with nothing to judge
+  together, so a sensor that could not be judged is never read as having stayed below. A limit that is only in
+  force from 2030 is not a limit today. Do not answer with a yes or no on whether it is safe to jog,
+  play or be outside: say how high the measured particle levels were against which limit, and leave the decision
+  to the reader. If the briefing also asks about traffic, call summarize_traffic as well.
+- Use describe_data when the settled details say "a question about the data itself". Answer what was asked
+  (datasets, fields, units, source, owner, time range, how often updated) from its result only. When asked about
+  the datasets in general, name each one with what it holds, in a short list. Say when a unit is assumed or an
+  owner is not stated. Do not add health advice.
+- Never tell the user about tools, rejected or failed requests, errors or what you could try again. If something
+  cannot be shown, say what the data can and cannot show.
 - If the data has no counter locations, check_traffic adds all reporting counters together: say that this is
   traffic in the town as a whole, not next to the sensor.
 - A result with traffic_coverage.stops_before_air_data: say until which date (data_ends) traffic counts exist.
@@ -215,7 +230,7 @@ def validate_answer(ctx: RunContext[AgentDeps], output: str | Clarification) -> 
                 f'A detail is missing ({", ".join(missing)}). Do not write the question as text and do not guess: '
                 f'call ask_user with slot "{missing[0]}".'
             )
-    air_free = frame is not None and frame.intent in ("inventory", "places", "traffic", "quality")
+    air_free = frame is not None and frame.intent in ("inventory", "places", "traffic", "quality", "overview", "about_data")
     if frame is not None:
         question = frame.prompt(ctx.deps.scope, for_check=True)
     else:
@@ -230,6 +245,35 @@ def validate_answer(ctx: RunContext[AgentDeps], output: str | Clarification) -> 
         evidence.answer_checks.extend(p for p in dict.fromkeys(shown) if p not in evidence.answer_checks)
         raise ModelRetry("Rewrite your answer. Problems found:\n- " + "\n- ".join(problems))
     return output
+
+
+@agent.tool
+def air_overview(
+    ctx: RunContext[AgentDeps],
+    sensor_ids: list[str] | str | None = None,
+    pollutants: list[str] | str | None = None,
+    weeks_before_latest: int | str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> dict:
+    """The air in general over a period, across sensors: averages, the highest sensor, the latest day and the
+    limit checks. For general questions only; the settled pollutants and sensors are applied by the system.
+
+    Args:
+        sensor_ids: Optional list of sensor ids. Omit for all sensors.
+        pollutants: Optional list of pollutant codes. Omit for PM10 and PM2.5.
+        weeks_before_latest: 0 = the most recent 7 days with data, 1 = the 7 days before that, and so on.
+        start_date: Only when the user gives dates: first day, YYYY-MM-DD.
+        end_date: Only when the user gives dates: last day, YYYY-MM-DD.
+    """
+    return _call_tool(ctx, "air_overview", ctx.deps.tools.air_overview,
+                      sensor_ids, pollutants, start_date, end_date, weeks_before_latest)
+
+
+@agent.tool
+def describe_data(ctx: RunContext[AgentDeps]) -> dict:
+    """The datasets themselves: what each holds, its fields and units, source, owner, time range and updates."""
+    return _call_tool(ctx, "describe_data", ctx.deps.tools.describe_data)
 
 
 @agent.tool
@@ -396,7 +440,7 @@ def build_model(settings: Settings, model_name: str | None = None) -> tuple[Mode
         from pydantic_ai.models.anthropic import AnthropicModel
 
         # Reads ANTHROPIC_API_KEY. No temperature: current Claude models reject sampling params.
-        return AnthropicModel(name), ModelSettings(max_tokens=settings.llm_max_tokens)
+        return AnthropicModel(name), ModelSettings(max_tokens=settings.llm_max_tokens, timeout=settings.llm_timeout_seconds)
     if settings.llm_provider == "azure":
         from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
         from pydantic_ai.providers.azure import AzureProvider
@@ -411,13 +455,15 @@ def build_model(settings: Settings, model_name: str | None = None) -> tuple[Mode
         # Reasoning models reject temperature. max_tokens includes reasoning tokens, so keep effort low:
         # the model only picks tools and phrases code-computed facts.
         return model_class(name, provider=provider), ModelSettings(
-            max_tokens=settings.llm_max_tokens, openai_reasoning_effort=settings.azure_openai_reasoning_effort)
+            max_tokens=settings.llm_max_tokens, openai_reasoning_effort=settings.azure_openai_reasoning_effort,
+            timeout=settings.llm_timeout_seconds)
     if settings.llm_provider == "ollama":
         from pydantic_ai.models.ollama import OllamaModel
         from pydantic_ai.providers.ollama import OllamaProvider
 
         model = OllamaModel(name, provider=OllamaProvider(base_url=settings.ollama_base_url))
-        return model, ModelSettings(max_tokens=settings.llm_max_tokens, temperature=0.1)
+        return model, ModelSettings(max_tokens=settings.llm_max_tokens, temperature=0.1,
+                                    timeout=settings.request_deadline_seconds or None)  # a local model is slow
     from pydantic_ai.models.test import TestModel
 
     return TestModel(), ModelSettings()

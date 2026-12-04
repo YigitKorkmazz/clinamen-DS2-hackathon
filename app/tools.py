@@ -24,6 +24,7 @@ from app import evidence_text
 from app.clarify import SLOT_NAMES, DataScope, Frame
 from app.context_tools import ContextTools, MIN_OVERLAP_DAYS
 from app.geo import contains, distance_km
+from app.overview import OverviewTools
 from app.provenance import ChartSeries, ChartSpec, Evidence
 from app.repository import AirQualityRepository, District, Sensor, TrafficCounter, fold, normalize_pollutant
 from app.timeutil import cet_date, day_end, day_start
@@ -67,7 +68,7 @@ def clean_rank_by(value) -> str | None:
 UNCERTAIN_LIMIT = "Uncertain, only from the records that were read: "
 
 
-class AirQualityTools(ContextTools):
+class AirQualityTools(OverviewTools, ContextTools):
     def __init__(
         self,
         repo: AirQualityRepository,
@@ -205,6 +206,10 @@ class AirQualityTools(ContextTools):
             return None
         if f.intent == "inventory":
             return {"error": "The user only asked which sensors exist. Use find_sensors and answer; no measurements are needed."}
+        if f.intent == "about_data":
+            return {"error": "The user asked about the data itself. Use describe_data and answer."}
+        if f.intent == "overview" and tool != "check_traffic":
+            return {"error": "The user asked a general question about the air. Use air_overview and answer."}
         if tool == "compare_sensors" and f.intent == "single" and len(f.sensors) == 1:
             return {"error": f"The user asked about one sensor ({f.sensors[0]}). Use summarize_air_quality for it."}
         if tool == "summarize_air_quality" and f.intent == "compare":
@@ -223,7 +228,7 @@ class AirQualityTools(ContextTools):
                     names = ", ".join(self.limits["pollutants"][p]["name"] for p in f.pollutants)
                     return {"error": f"The user asked about {names}. Call the tool once for each of them."}
                 args["pollutant"] = f.pollutants[0]
-        else:
+        elif f.intent != "overview":  # after an overview, "was it the traffic?" may use the model's pollutant
             missing.append("pollutant")
 
         if tool == "summarize_air_quality":
@@ -380,6 +385,7 @@ class AirQualityTools(ContextTools):
         rows = analysis.ranking_rows(ranking)
         for row in rows:
             row["sensor_name"] = names[row["sensor_id"]]
+        self.evidence.leading_sensor = rows[0]["sensor_id"] if rows else None
         incomplete = self._read_incomplete(source)
         facts = self._ranking_facts(key, period, ranking, names, summaries, read_incomplete=bool(incomplete))
         if incomplete:

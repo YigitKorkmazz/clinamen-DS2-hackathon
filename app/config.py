@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     llm_model: str = "llama3.1:8b"
     ollama_base_url: str = "http://localhost:11434/v1"
     llm_max_tokens: int = 4000
+    # Nothing may hang: one hosted model call, and one whole question, each have a time limit (0 = no limit
+    # for the whole question).
+    llm_timeout_seconds: float = 45.0
+    request_deadline_seconds: float = 100.0
     # Optional smaller/faster model (same provider) for the request-understanding step; empty = LLM_MODEL.
     llm_extraction_model: str = ""
     # A question without a period is answered for the most recent 7 days with data, and the answer says

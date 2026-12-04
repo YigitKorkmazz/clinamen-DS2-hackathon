@@ -97,7 +97,9 @@ Pydantic AI — one agent
     ├─ check_traffic
     ├─ check_data_quality
     ├─ summarize_traffic
-    └─ describe_places
+    ├─ describe_places
+    ├─ air_overview
+    └─ describe_data
            ↓
     Python calculations
            ↓
@@ -128,6 +130,10 @@ Sources, fetch times, cache status, charts, and warnings are recorded by the cod
 | `check_data_quality` | Reports faulty readings, long gaps, and sensors that stopped reporting. |
 | `summarize_traffic` | Vehicle counts: per day, busiest and quietest hours, change from the period before. |
 | `describe_places` | Districts, settlements, streets, and bike-hire stations. |
+| `air_overview` | Answers broad questions ("How is the air?", jogging, a briefing) across all sensors for PM10 and PM2.5, and says what it assumed. |
+| `describe_data` | Answers questions about the datasets: fields, units, source, time range and updates (`knowledge/data_catalogue.json` plus live counts). |
+
+Requests unrelated to the pilot are declined politely without reading any data.
 
 Supported pollutant codes: `pm10`, `pm25`, `no2`, `o3`, and `pm1`. A supported code does not mean every sensor measures that pollutant.
 
@@ -196,6 +202,8 @@ If the file already exists, edit it directly. Restart the app after changing set
 | `AZURE_OPENAI_REASONING_EFFORT` | `low` | Reasoning effort used for interpretation and answers. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Local model API URL. |
 | `LLM_MAX_TOKENS` | `4000` | Model response token limit. |
+| `LLM_TIMEOUT_SECONDS` | `45` | Time limit for one hosted model call. |
+| `REQUEST_DEADLINE_SECONDS` | `100` | Time limit for one whole question (`504` with a retry message above it). `0` = no limit. |
 | `LLM_EXTRACTION_MODEL` | Empty | Optional smaller/faster model of the same provider for the "understanding your request" step. Empty = `LLM_MODEL`. |
 | `ASSUME_LATEST_WEEK` | `true` | A question without a period is answered for the most recent 7 days with data, and the answer says so. `false` = always ask. Other missing details are always asked. |
 | `FETCH_WORKERS` | `3` | Parallel page / day requests to the Connector. `1` = strictly sequential. |
@@ -371,6 +379,7 @@ app/
   repository.py         Raw data normalization, sensor list and period selection
   quality.py            Faulty-reading rules and gap figures
   context_tools.py      Data quality, traffic and place tools
+  overview.py           General air overview and data description tools
   tool_args.py          Cleaning of tool arguments
   connector.py          HTTP, pagination, and disk caching
   datasets.py           Dataset keys and access configuration

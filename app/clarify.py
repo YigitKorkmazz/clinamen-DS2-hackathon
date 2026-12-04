@@ -161,20 +161,28 @@ def parse_metric(text: str) -> Metric | None:
     return "period_average" if mean else "highest_hourly"
 
 
+TOWN = "murska sobota"  # the town itself names no single sensor
+STATION_PREFIX = "ms "  # "MS Cankarjeva" is the station on Cankarjeva
+
+
 def match_sensors(text: str, sensors: list[Sensor]) -> list[str]:
-    """Sensors named in the text by id, area or the descriptive part of the name."""
+    """Sensors named in the text by id, name, area or the descriptive part of the name."""
     t = fold(text).replace("centre", "center")
-    out = []
+    found: list[tuple[str, int, int]] = []  # sensor id, where its id or name stands in the text
     for s in sensors:
-        keys = [fold(s.id)]
-        if s.area and len(s.area) >= 4:
-            keys.append(fold(s.area))
+        name = fold(s.name)
+        names = [name, name.removeprefix(STATION_PREFIX)]
+        if s.area:
+            names.append(fold(s.area))
         if " - " in s.name:
-            keys.append(fold(s.name.split(" - ", 1)[1]))
-        keys = [k.replace("centre", "center") for k in keys]
-        if any(re.search(rf"(?<!\w){re.escape(k)}(?!\w)", t) for k in keys):
-            out.append(s.id)
-    return out
+            names.append(fold(s.name.split(" - ", 1)[1]))
+        keys = {fold(s.id)} | ({k for k in names if len(k) >= 4} - {TOWN})
+        for k in {k.replace("centre", "center") for k in keys}:
+            found += [(s.id, *m.span()) for m in re.finditer(rf"(?<!\w){re.escape(k)}(?!\w)", t)]
+    # "MS Rakičan" is one station, not also everything called Rakičan: a longer name wins over one inside it
+    kept = {sid for sid, a, b in found
+            if not any(other != sid and x <= a and b <= y and y - x > b - a for other, x, y in found)}
+    return [s.id for s in sensors if s.id in kept]
 
 
 def reads_as_new_request(text: str) -> bool:
@@ -320,8 +328,8 @@ def period_problem(period: Period, scope: DataScope | None) -> PeriodProblem | N
     return None
 
 
-Intent = Literal["inventory", "compare", "single", "quality", "traffic", "places"]
-NO_DETAILS = ("inventory", "places")  # answered without a period, pollutant or sensor
+Intent = Literal["inventory", "compare", "single", "quality", "traffic", "places", "overview", "about_data"]
+NO_DETAILS = ("inventory", "places", "about_data")  # answered without a period, pollutant or sensor
 
 
 class Frame(BaseModel):
@@ -334,6 +342,7 @@ class Frame(BaseModel):
     metric: Metric | None = None
     pollutants: list[str] = Field(default_factory=list)
     sensors: list[str] = Field(default_factory=list)
+    discussed: list[str] = Field(default_factory=list)  # the sensor an answer put first, if none was chosen
     free_text: dict[str, str] = Field(default_factory=dict)  # unresolved legacy replies; never waive a gate
     language: Language = "en"
     clarification_note: str | None = None
@@ -394,7 +403,7 @@ class Frame(BaseModel):
     def required(self) -> list[str]:
         if self.intent in NO_DETAILS:
             return []
-        if self.intent in ("quality", "traffic"):
+        if self.intent in ("quality", "traffic", "overview"):  # an overview has defaults for the rest
             return ["period"]
         needed = ["period", "pollutant"]
         if self.intent == "single":
@@ -426,6 +435,9 @@ class Frame(BaseModel):
             settled.append("Sensor: " + ", ".join(names))
         if self.metric and self.intent == "compare":  # a ranking measure only matters when sensors are ranked
             settled.append(f"Ranking measure: {METRIC_DESCRIPTIONS[self.metric]}")
+        if self.intent in ("overview", "about_data"):
+            settled.append("Kind of request: " + ("general overview of the air" if self.intent == "overview"
+                                                  else "a question about the data itself"))
         if settled:
             lines += ["", "Details the user has settled (use exactly these, do not ask about them again):"]
             lines += [f"- {s}" for s in settled]
@@ -511,6 +523,8 @@ def askable(slot: str, frame: Frame, refused: set[str]) -> str | None:
         return "Nothing needs clarifying for this request. Answer it (find_sensors lists the sensors)."
     if frame.intent == "places" and slot not in refused:
         return "Nothing needs clarifying for this request. Answer it (describe_places lists the places)."
+    if frame.intent == "about_data" and slot not in refused:
+        return "Nothing needs clarifying for this request. Answer it with describe_data."
     if frame.left_to_agent(slot):
         return None  # follow-up on an unclear free-text answer, or a request only the agent can read
     if slot not in frame.required() and slot not in refused:
@@ -678,7 +692,7 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
     for call in tool_args:
         args = call.get("args", {})
         if call.get("tool") not in ("compare_sensors", "summarize_air_quality", "check_traffic", "compare_districts",
-                                    "check_data_quality", "summarize_traffic"):
+                                    "check_data_quality", "summarize_traffic", "air_overview"):
             continue
         if not done.period:
             if "weeks_before_latest" in args:
@@ -694,10 +708,21 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
     return done
 
 
-def for_follow_up(frame: Frame) -> Frame:
+def settle_unanswered(frame: Frame, slot: str) -> None:
+    """The reply to a pollutant or sensor question did not give one ("I don't know", "any of them"): rather
+    than putting the same question again, answer with the general overview, which says what it covered.
+    A ranking measure is still asked for: it changes which sensor comes first."""
+    if slot not in ("pollutant", "sensor"):
+        return
+    frame.intent, frame.ranks_sensors, frame.metric = "overview", False, None
+    frame.clarification_note = None
+
+
+def for_follow_up(frame: Frame, leading_sensor: str | None = None) -> Frame:
     """What the next question may inherit: the period the user was just shown (an assumed one included,
     so a follow-up like "Was it the traffic?" stays on the same days) and their own choices. The 'assumed'
     flag is dropped: the answer to the first question already said which period it used."""
     kept = frame.model_copy(deep=True)
     kept.assumed = []
+    kept.discussed = [leading_sensor] if leading_sensor and not kept.sensors else []
     return kept
