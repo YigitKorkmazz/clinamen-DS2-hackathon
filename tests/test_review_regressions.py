@@ -199,6 +199,84 @@ def test_comparison_with_one_reading_per_sensor_names_no_leader(tmp_path):
     assert not tools.evidence.charts
 
 
+class OneDayRepository:
+    """Two sensors with 23 hourly readings on one CET day of a week: too few to rank, enough for a daily limit.
+    truncated: the Connector read stopped early, so the few readings may only be the part that was read."""
+
+    def __init__(self, truncated: bool = False):
+        self.source = SourceRecord(dataset="air_measurements", catalog_id="review", origin="sample", fetched_at=START,
+                                   endpoint="http://review.test", records=46, truncated=truncated,
+                                   total_available=10_000 if truncated else None)
+
+    def sensors(self):
+        return [Sensor(i, f"Sensor {i}", None, None, None, ["pm10"]) for i in ("1", "2")], self.source
+
+    def time_range(self):
+        return START, START + timedelta(days=7), self.source
+
+    def measurements(self, start, end, sensor_ids=None):
+        first = datetime(2026, 11, 9, 23, tzinfo=UTC)  # 00:00 CET on 10 November
+        rows = [Measurement(first + timedelta(hours=h), i, {"pm10": value})
+                for i, value in (("1", 100.0), ("2", 30.0)) for h in range(23)]
+        return [m for m in rows if sensor_ids is None or m.sensor_id in sensor_ids], self.source
+
+
+def one_day_tools(tmp_path, truncated=False):
+    return AirQualityTools(OneDayRepository(truncated), Settings(llm_provider="test", cache_dir=tmp_path), Evidence())
+
+
+def test_too_few_to_rank_still_gives_each_sensors_daily_limit_result(tmp_path):
+    tools = one_day_tools(tmp_path)
+    result = tools.compare_sensors("pm10", start_date="2026-11-08", end_date="2026-11-14")
+    assert result["status"] == "too_few_readings_to_rank"
+    assert analysis.ranking_rows(result) == [] and tools.evidence.leading_sensor is None
+    rows = {r["sensor_name"]: r for r in result["sensors_with_too_few_readings"]}
+    now = {name: next(c for c in r["limit_checks"] if c["in_force"] == "now") for name, r in rows.items()}
+    assert (now["Sensor 1"]["days_evaluated"], now["Sensor 1"]["days_above"]) == (1, 1)
+    assert (now["Sensor 2"]["days_evaluated"], now["Sensor 2"]["days_above"]) == (1, 0)
+    assert any(f.startswith("Sensor 1: EU daily limit 50") and "on 1 of 1 days (2026-11-10)" in f
+               for f in result["facts"])
+    assert any(f.startswith("Sensor 2: EU daily limit 50") and "on 0 of 1 days" in f for f in result["facts"])
+    assert result["unit_assumed"] == {"unit": "µg/m³", "confirmed": False}
+    # the same data summarised for one sensor gives the same count
+    single = one_day_tools(tmp_path).summarize_air_quality("1", "pm10", start_date="2026-11-08", end_date="2026-11-14")
+    assert next(c for c in single["summary"]["limit_checks"] if c["in_force"] == "now")["days_above"] == 1
+
+
+def test_too_few_to_rank_after_a_partial_read_warns_first_and_keeps_limits_uncertain(tmp_path):
+    from tests.test_answer_check import history
+    from app.answer_check import check_answer
+    tools = one_day_tools(tmp_path, truncated=True)
+    result = tools.compare_sensors("pm10", start_date="2026-11-08", end_date="2026-11-14")
+    assert result["status"] == "too_few_readings_to_rank" and result["data_read_incomplete"] is True
+    assert result["facts"][0].startswith("WARNING: only 46 of 10000 records")
+    assert "in the records that were read" in result["facts"][1]
+    assert analysis.ranking_rows(result) == [] and tools.evidence.leading_sensor is None
+    # limit results reach the model only as unconfirmed verdicts, and the user sees them marked uncertain
+    for row in result["sensors_with_too_few_readings"]:
+        assert "limit_checks" not in row and all(v["certain"] is False for v in row["limit_verdicts"])
+    assert not any(f.startswith("Sensor 1: EU daily limit") for f in result["facts"])
+    assert any(f.startswith("Uncertain, only from the records that were read: Sensor 1: EU daily limit")
+               for f in tools.evidence.key_facts)
+    q = "Which sensor had the most PM10?"
+    problems = check_answer("No sensor can be named highest for PM10 this week.", q, history(q, result),
+                            [{"tool": "compare_sensors", "args": {"pollutant": "pm10"}}], asked_pollutants={"pm10"})
+    assert "partial_read" in [p.code for p in problems]
+
+
+def test_overview_with_too_few_readings_keeps_limit_and_partial_read_warning(tmp_path):
+    frame = Frame(question="How is the air?", intent="overview", period=Period(start=START.date(), end=date(2026, 11, 14)))
+    tools = AirQualityTools(OneDayRepository(truncated=True), Settings(llm_provider="test", cache_dir=tmp_path),
+                            Evidence(), frame=frame)
+    result = tools.air_overview(start_date="2026-11-08", end_date="2026-11-14", pollutants=["pm10"])
+    block = result["pollutants"][0]
+    assert block["status"] == "too_few_readings" and result["data_read_incomplete"] is True
+    assert result["facts"][0].startswith("WARNING:")
+    assert block["limit"]["verdict"] == "above_limit_at_some_sensors_in_records_read"
+    assert block["limit"]["certain"] is False and block["limit"]["sensors_above"] == [
+        {"sensor_name": "Sensor 1", "days_above": 1}]
+
+
 def test_one_sensor_with_a_few_readings_says_the_average_is_not_the_period(tmp_path):
     tools = sparse_tools(tmp_path)
     tools.frame = None

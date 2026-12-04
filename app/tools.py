@@ -383,7 +383,8 @@ class AirQualityTools(OverviewTools, ContextTools):
         faults = self._removed_faults(rows, sensors, start, end)
         period = summaries[0][1]["period"]
         self.evidence.add_period(period["start"], period["end"])
-        if too_few := self._too_few_to_rank(key, period, summaries, sensors):
+        incomplete = self._read_incomplete(source)
+        if too_few := self._too_few_to_rank(key, period, summaries, sensors, incomplete):
             return too_few
         ranking = analysis.rank(summaries, rank_by)
         names = {s.id: s.name for s in sensors}
@@ -391,7 +392,6 @@ class AirQualityTools(OverviewTools, ContextTools):
         for row in rows:
             row["sensor_name"] = names[row["sensor_id"]]
         self.evidence.leading_sensor = rows[0]["sensor_id"] if rows else None
-        incomplete = self._read_incomplete(source)
         facts = self._ranking_facts(key, period, ranking, names, summaries, read_incomplete=bool(incomplete))
         if incomplete:
             facts.insert(0, incomplete)
@@ -443,31 +443,69 @@ class AirQualityTools(OverviewTools, ContextTools):
             **({"skipped_sensors_not_measuring_this": skipped} if skipped else {}),
         }
 
-    def _too_few_to_rank(self, key, period, summaries, sensors) -> dict[str, Any] | None:
+    def _too_few_to_rank(self, key, period, summaries, sensors, incomplete: str | None) -> dict[str, Any] | None:
         """No sensor has readings in MIN_RANKED_PERCENT of the hours: any order would come from a few stray
-        readings, so the result names each sensor with its coverage instead of a ranking or a leader."""
-        with_data = [(sid, m) for sid, m in summaries if m["status"] == "ok"]
+        readings, so the result names each sensor with its coverage instead of a ranking or a leader. A day or
+        hour with enough readings is still judged against the limits, as summarize_air_quality would judge it:
+        the sensors are not ranked, but their limit results are kept, sensor by sensor."""
+        with_data = sorted(((sid, m) for sid, m in summaries if m["status"] == "ok"),
+                           key=lambda p: -p[1]["hours_with_reading"])
         if not with_data or any(m["completeness_percent"] >= MIN_RANKED_PERCENT for _, m in with_data):
             return None
         info = self.limits["pollutants"][key]
         names = {s.id: s.name for s in sensors}
-        rows = sorted(({"sensor_name": names[sid], "hours_with_reading": m["hours_with_reading"],
-                        "hours_expected": m["hours_expected"], "completeness_percent": m["completeness_percent"]}
-                       for sid, m in with_data), key=lambda r: -r["hours_with_reading"])
+        rows = [{"sensor_name": names[sid], "hours_with_reading": m["hours_with_reading"],
+                 "hours_expected": m["hours_expected"], "completeness_percent": m["completeness_percent"],
+                 **({"limit_checks": m["limit_checks"]} if m.get("limit_checks") else {})}
+                for sid, m in with_data[:MAX_MODEL_ROWS]]
         span = f"{period['start']} to {period['end']} ({period['days']} days)"
+        # after a partial read the few readings may be all that could be read, not all the sensors sent
+        read = ", in the records that were read" if incomplete else ""
         listed = "; ".join(f"{r['sensor_name']} {r['hours_with_reading']} of {r['hours_expected']} hours "
-                           f"({r['completeness_percent']}%)" for r in rows[:MAX_MODEL_ROWS])
-        facts = [f"{info['name']}, {span}: too few readings to rank the sensors. No sensor has readings in at least "
-                 f"{MIN_RANKED_PERCENT}% of the hours, so no sensor is named highest or lowest and no average is "
-                 f"compared. Readings per sensor: {listed}."]
+                           f"({r['completeness_percent']}%)" for r in rows)
+        facts = [f"{info['name']}, {span}{read}: too few readings to rank the sensors. No sensor has readings in at "
+                 f"least {MIN_RANKED_PERCENT}% of the hours, so no sensor is named highest or lowest and no average "
+                 f"is compared. Readings per sensor: {listed}."]
+        facts += self._thin_limit_facts(info, [(names[sid], m) for sid, m in with_data])
         without = [names[sid] for sid, m in summaries if m["status"] != "ok"]
         if without:
             facts.append(f"No {info['name']} readings at all: {', '.join(without)}.")
+        if incomplete:
+            facts.insert(0, incomplete)
         self.evidence.warn(self._text("incomplete_comparison", sensors=", ".join(r["sensor_name"] for r in rows)))
-        self._facts(facts)
+        shown, facts = self._limit_facts(facts, [m for _, m in with_data], bool(incomplete))
+        self._facts(shown)
+        if incomplete:
+            rows = [self._unconfirmed(r) for r in rows]
         return {"period": period, "status": "too_few_readings_to_rank", "pollutant_info": self._info(key),
-                "sensors_with_too_few_readings": rows[:MAX_MODEL_ROWS],
-                **({"sensors_without_data": without} if without else {}), "facts": facts}
+                "sensors_with_too_few_readings": rows,
+                **({"sensors_without_data": without} if without else {}), "facts": facts,
+                **({"data_read_incomplete": True} if incomplete else {})}
+
+    @staticmethod
+    def _thin_limit_facts(info, named: list[tuple[str, dict[str, Any]]]) -> list[str]:
+        """Limit results of sensors too thin to rank, one sentence per sensor and rule, for the days or hours
+        that could be judged. Past MAX_MODEL_ROWS sensors only those above a limit are spelled out."""
+        unit, facts, judged_any, quiet, nothing = info["unit"], [], False, 0, []
+        for i, (name, m) in enumerate(named):
+            judged = [c for c in m.get("limit_checks", []) if c.get("days_evaluated", c.get("hours_evaluated"))]
+            if not judged:
+                if m.get("limit_checks"):
+                    nothing.append(name)
+                continue
+            judged_any = True
+            if i < MAX_MODEL_ROWS or any(c.get("days_above", c.get("hours_above")) for c in judged):
+                facts += [f"{name}: {analysis.limit_fact(c, unit)}" for c in judged]
+            else:
+                quiet += 1
+        if quiet:
+            facts.append(f"{quiet} more sensor(s) were judged against the limits and were not above them.")
+        if nothing:
+            more = f" and {len(nothing) - MAX_MODEL_ROWS} more" if len(nothing) > MAX_MODEL_ROWS else ""
+            facts.append(f"Not enough readings on any day to check the limits: {', '.join(nothing[:MAX_MODEL_ROWS])}{more}.")
+        if judged_any and info.get("no_daily_limit_now"):
+            facts.append(info["no_daily_limit_now"])
+        return facts
 
     def _compact_ranking(self, key, period, ranking, rows) -> tuple[list[str], dict[str, Any]]:
         """Many sensors: cut the ranking in place to its leading rows and the last one, and summarise the limit

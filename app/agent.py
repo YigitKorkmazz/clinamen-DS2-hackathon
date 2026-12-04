@@ -54,7 +54,9 @@ How to work:
 - A pollutant block with status too_few_readings, or a compare_sensors result with status too_few_readings_to_rank:
   say there are too few readings to tell how the air was (or which sensor was highest), with the coverage
   numbers from the facts. Never give an average, a highest or a lowest sensor for it, and never call it good or
-  bad air. Sensors listed as left out for too few readings were not ranked: never place them above or below others.
+  bad air. Its limit results still hold for the days that could be judged: give them sensor by sensor, each with
+  its own number of days, without turning them into an order of the sensors. Sensors listed as left out for too
+  few readings were not ranked: never place them above or below others.
 - Use describe_data when the settled details say "a question about the data itself". Answer what was asked
   (datasets, fields, units, source, owner, time range, how often updated) from its result only. When asked about
   the datasets in general, name each one with what it holds, in a short list. Say when a unit is assumed or an
@@ -83,8 +85,9 @@ How to work:
   follows_traffic_hour_by_hour = the pollutant moves with traffic hour by hour, but the high days did not have
   more traffic (or no day stood out): say both, so the reader sees that traffic is linked to the daily ups and
   downs but does not account for the high days. no_link_found = say the data shows no link between traffic and
-  the pollutant in this period. mixed = no clear answer: say which part or sensor points which way.
-  insufficient_data = say the data cannot tell. Never state a cause either way: not "traffic caused it" and not
+  the pollutant in this period. mixed = the sensors or the two parts disagree: say which part or sensor points
+  which way. insufficient_data = the hourly link could not be computed and the days do not point to traffic:
+  say the data cannot tell, never that there is no link. Never state a cause either way: not "traffic caused it" and not
   "traffic did not cause it" or "it was not the traffic". The data shows whether the two move together, not why.
   Do not describe the facts as a report.
 - Pollutant codes are pm10, pm25, no2, o3 and pm1. Always use the pollutant the user asked about.

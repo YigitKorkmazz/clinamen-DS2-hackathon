@@ -234,13 +234,19 @@ def verdict(results: list[dict[str, Any]]) -> dict[str, Any]:
     high_days: was traffic unusual on the most polluted days (higher, not_higher, no_high_days, mixed,
         not_assessed).
     overall combines them:
-    - traffic_may_have_contributed: the high days had more traffic, and the hours do not contradict it;
+    - mixed: the sensors disagree on either question (hourly_link or high_days is mixed), or the high days had
+      more traffic while the pollutant hardly follows it hour by hour. Checked first, so that more traffic on
+      the high days never hides a sensor that points the other way;
+    - traffic_may_have_contributed: the high days had more traffic, and the hours do not contradict it (they
+      follow traffic, or could not be compared: the days alone may still point towards traffic);
     - follows_traffic_hour_by_hour: the pollutant moves with traffic, but the high days did not have more
       traffic (or no day stood out, or the days could not be judged);
-    - no_link_found: what could be judged shows no link (hardly any hourly link, and the high days had no more
-      traffic than usual);
-    - mixed: the sensors or the two questions disagree;
-    - insufficient_data: nothing could be judged.
+    - no_link_found: the hourly link was judged and is hardly there, and the high days had no more traffic
+      than usual (or none stood out, or they could not be judged);
+    - insufficient_data: the hourly link could not be judged (traffic or the pollutant did not change) and the
+      days do not point towards traffic. Ordinary traffic on the high days, or no standout day, is not
+      evidence against a link when the hours could not be compared: with constant traffic every day is
+      ordinary, so this is not called no_link_found.
     None of these is a cause: proves_cause is always False."""
     per_sensor = {}
     for r in results:
@@ -254,16 +260,15 @@ def verdict(results: list[dict[str, Any]]) -> dict[str, Any]:
         }
     hourly = _hourly_link({v["hourly_link_to_traffic"] for v in per_sensor.values()})
     high = _high_days({v["high_days_traffic"] for v in per_sensor.values()})
-    if hourly == NOT_ASSESSED and high == NOT_ASSESSED:
-        overall = "insufficient_data"
-    elif high == "higher":
-        overall = "traffic_may_have_contributed" if hourly != "hardly_follows_traffic" else "mixed"
-    elif high == "mixed" or hourly == "mixed":
+    if hourly == "mixed" or high == "mixed" or (high == "higher" and hourly == "hardly_follows_traffic"):
         overall = "mixed"
+    elif high == "higher":
+        overall = "traffic_may_have_contributed"
     elif hourly == "follows_traffic":
         overall = "follows_traffic_hour_by_hour"
-    else:
-        # what could be judged shows no link: hardly any hourly link and/or no more traffic on the high days
+    elif hourly == "hardly_follows_traffic":
         overall = "no_link_found"
+    else:
+        overall = "insufficient_data"
     return {"overall": overall, "hourly_link": hourly, "high_days": high, "per_sensor": per_sensor,
             "proves_cause": False}

@@ -319,6 +319,14 @@ def test_verdict_combines_hourly_link_and_high_days():
     assert overall(("hardly", "no_high_days")) == "no_link_found"
     assert overall(("hardly", "ordinary"), ("strongly", "ordinary")) == "mixed"  # the sensors disagree
     assert overall(("strongly", "higher"), ("strongly", "lower")) == "mixed"
+    # the sensors disagree on the hourly link: more traffic on the high days does not settle it
+    assert overall(("strongly", "higher"), ("hardly", "higher")) == "mixed"
+    assert overall(("hardly", "not_assessed")) == "no_link_found"  # the hourly link was judged
+    # no hourly link could be computed: the days alone can only point towards traffic, never away from it
+    assert overall(("not_assessed", "higher")) == "traffic_may_have_contributed"
+    assert overall(("not_assessed", "no_high_days")) == "insufficient_data"
+    assert overall(("not_assessed", "ordinary")) == "insufficient_data"
+    assert overall(("not_assessed", "higher"), ("not_assessed", "lower")) == "mixed"
     assert overall(("not_assessed", "not_assessed")) == "insufficient_data"
     assert traffic_analysis.verdict([])["overall"] == "insufficient_data"
 
@@ -331,3 +339,6 @@ def test_constant_traffic_is_not_read_as_unrelated():
     assert out["hourly"]["correlation"] is None and out["hourly"]["follows_traffic"] == "not_assessed"
     assert any("cannot be compared with the traffic count" in f for f in out["facts"])
     assert "cannot be compared with traffic" in traffic_analysis.compact_fact(out, "µg/m³")
+    v = traffic_analysis.verdict([out])
+    assert v["hourly_link"] == "not_assessed" and v["high_days"] in ("no_high_days", "not_higher", "not_assessed")
+    assert v["overall"] == "insufficient_data"
