@@ -55,6 +55,19 @@ def follow_ups(frame: Frame, scope: DataScope | None, evidence: Evidence) -> lis
         add(sentence(lang, "label_traffic_week"), message)
         return suggestions
 
+    if frame.intent == "overview":
+        if evidence.periods:
+            try:
+                used = Period(start=date.fromisoformat(evidence.periods[0]["start"][:10]),
+                              end=date.fromisoformat(evidence.periods[0]["end"][:10]))
+            except (KeyError, ValueError):
+                return []
+            keys = [k for k in (frame.pollutants or ["pm10", "pm25"]) if k in POLLUTANTS][:2]
+            for key in keys:
+                label = sentence(lang, "label_inventory", pollutant=POLLUTANTS[key])
+                add(label, comparison(POLLUTANTS[key], "period_average", used, all_sensors=True))
+        return suggestions
+
     # Tool errors and unavailable measurements should not create misleading next steps.
     if not evidence.periods or not frame.period or not frame.period.dates(scope) or len(frame.pollutants) != 1:
         return []
