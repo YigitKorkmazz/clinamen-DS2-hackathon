@@ -1014,6 +1014,7 @@
     swerve: '<svg viewBox="0 0 32 24" aria-hidden="true" class="swerve"><path d="M2 20 C 12 20, 14 5, 27 5"/><circle cx="27" cy="5" r="3"/></svg>',
     trash: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 6h10M8 6V4h4v2M6.5 6l.7 10h5.6l.7-10"/></svg>',
     layers: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3l7 4-7 4-7-4 7-4zM3 11l7 4 7-4"/></svg>',
+    info: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a7.500 7.500 0 1 0 0.010 0M10 9v5M10 6v.5"/></svg>',
     alert: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3l8 14H2L10 3zM10 8v4M10 14.5v.5"/></svg>',
   };
 
@@ -1137,7 +1138,7 @@
       const ev = t.evidence;
       // Data notes are written by the code that fetched the data, not by the model.
       const notes = ev && !t.pending && ev.warnings.length
-        ? `<ul class="answer-notes" aria-label="${esc(i18n("dataNotes"))}">${ev.warnings.map((w) => `<li>${icon.alert}<span${mark}>${esc(w)}</span></li>`).join("")}</ul>` : "";
+        ? `<section class="answer-notes" aria-label="${esc(i18n("dataNotes"))}"><p>${icon.info}${esc(i18n("dataNotes"))}</p><ul>${ev.warnings.map((w) => `<li${mark}>${esc(w)}</li>`).join("")}</ul></section>` : "";
       const data = ev && !t.pending ? renderEvidence(t) : "";
       const agentFresh = fresh || (t.arrived ? " new" : "");
       const followUps = !t.pending && !t.error && !t.clar && t.followUps?.length
