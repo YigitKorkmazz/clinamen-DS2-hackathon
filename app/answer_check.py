@@ -338,6 +338,14 @@ class Grounding:
     def is_fresh(self, value: float) -> bool:
         return any(_same(value, a) for a in self.fresh)
 
+    def is_earlier_measurement(self, value: float) -> bool:
+        """A measured value of the data read so far (written with decimals, or a whole number of 10 or more),
+        and nothing else there: '7 days' or the limit 50 are not measurements."""
+        if value.is_integer() and value < 10:
+            return False
+        kinds = self.kinds_of(value)
+        return bool(kinds) and "other" not in kinds
+
     def kinds_of(self, value: float) -> set[str]:
         return {k for n, kinds, _ in self.typed if _same(value, n) for k in kinds}
 
@@ -694,22 +702,43 @@ def mixed_up_numbers(answer: str, g: "Grounding", language: str | None) -> list[
 
 
 def misattributed_numbers(answer: str, g: "Grounding", sensor_names: list[str]) -> list[tuple[str, str]]:
-    """(sensor, value): a sentence that names one sensor and gives it only values of other sensors."""
+    """(sensor, value) for a value given to the wrong sensor.
+
+    A value that belongs to a sensor named in the same sentence must stand next to that name: the nearest name
+    before it or the nearest after it ("Rakičan averaged 31.4", "the 31.4 at Rakičan"). A sentence that names
+    one sensor and gives it only other sensors' values is wrong too ("Center averaged 31.4")."""
     names = [n for n in dict.fromkeys(sensor_names) if n and len(fold(n)) >= 3]
     out = []
     for sentence in _sentences(answer):
-        folded = fold(sentence)
-        named = [n for n in names if re.search(rf"(?<!\w){re.escape(fold(n))}(?!\w)", folded)]
-        named = [n for n in named if not any(fold(n) != fold(o) and fold(n) in fold(o) for o in named)]
-        if len(named) != 1:
-            continue
         text = _masked(sentence)
-        for n in names:  # digits inside a sensor name are not values
-            text = re.sub(re.escape(_plain(n)), lambda m: " " * len(m.group(0)), text, flags=re.IGNORECASE)
-        owners = [g.owners_of(v) for m in NUMBER.finditer(text) for v in _readings(m.group(0))[:1]]
-        measured = [o for o in owners if o and None not in o]
-        if measured and all(named[0] not in o for o in measured):
-            out.append((named[0], NUMBER.findall(text)[0]))
+        low = text.lower()
+        if len(low) != len(text):
+            continue
+        spans: list[tuple[int, int, str]] = []
+        for n in sorted(names, key=lambda n: -len(fold(n))):  # longest first: "MS Center" before "Center"
+            for m in re.finditer(rf"(?<!\w){re.escape(fold(n))}(?!\w)", low):
+                if not any(a < m.end() and m.start() < b for a, b, _ in spans):
+                    spans.append((m.start(), m.end(), n))
+        if not spans:
+            continue
+        spans.sort()
+        for a, b, _ in spans:  # digits inside a sensor name are not values
+            text = text[:a] + " " * (b - a) + text[b:]
+        named = {n for _, _, n in spans}
+        values = [(m, g.owners_of(v)) for m in NUMBER.finditer(text) for v in _readings(m.group(0))[:1]]
+        measured = [(m, o) for m, o in values if o and None not in o]
+        for m, owners in measured:
+            if not owners & named:
+                continue  # a sensor this sentence does not name: nothing to compare it with
+            before = [n for a, b, n in spans if b <= m.start()]
+            after = [n for a, b, n in spans if a >= m.end()]
+            beside = {x for x in (before[-1] if before else None, after[0] if after else None) if x}
+            if not owners & beside:
+                out.append((next(iter(beside)) if beside else spans[0][2], m.group(0)))
+                break
+        else:
+            if len(named) == 1 and measured and all(not o & named for _, o in measured):
+                out.append((spans[0][2], measured[0][0].group(0)))
     return out
 
 
@@ -791,8 +820,9 @@ def check_answer(
 
     # 1a. a failed data request: numbers that only an earlier turn's data holds are not this answer's
     if g.request_failed:
-        stale = [m.group(0) for m in NUMBER.finditer(text) if re.search(r"[.,]\d", m.group(0))
-                 and not any(g.is_fresh(v) for v in _readings(m.group(0)))]
+        stale = [m.group(0) for m in NUMBER.finditer(text)
+                 if not any(g.is_fresh(v) for v in _readings(m.group(0)))
+                 and any(g.is_earlier_measurement(v) for v in _readings(m.group(0)))]
         if stale:
             listed = ", ".join(dict.fromkeys(stale))
             problems.append(Problem("stale_numbers",

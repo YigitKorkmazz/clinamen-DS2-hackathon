@@ -278,10 +278,7 @@ def _throttle(request: Request | None, language: str | None = None) -> None:
 @app.post("/api/chat")
 async def chat(req: ChatRequest, request: Request = None) -> dict:
     _throttle(request, req.language)
-    if not req.session_id:
-        return await _chat_in_time(req)
-    async with _session(req.session_id).lock:
-        return await _chat_in_time(req)
+    return await _chat_in_time(req)
 
 
 @app.post("/api/chat/stream")
@@ -302,21 +299,16 @@ async def chat_stream(req: ChatRequest, request: Request = None) -> StreamingRes
     page = language_or_default(req.language if app.state.settings.enable_multilingual else "en")
 
     async def run() -> None:
-        session = _session(req.session_id)
-        async with session.lock:  # the question this request answers is the one open once it gets its turn
-            previous_pending = session.pending
-            try:
-                result = await _chat_in_time(req, emit)
-                emit({"type": "result", "data": result})
-            except asyncio.CancelledError:
-                session.pending = session.pending or previous_pending
-                raise
-            except HTTPException as exc:
-                emit({"type": "error", "status": exc.status_code, "detail": exc.detail})
-            except Exception:
-                session.pending = session.pending or previous_pending
-                log.exception("streamed chat failed")
-                emit({"type": "error", "status": 500, "detail": ui_text(page, "failed")})
+        try:
+            result = await _chat_in_time(req, emit)
+            emit({"type": "result", "data": result})
+        except HTTPException as exc:
+            emit({"type": "error", "status": exc.status_code, "detail": exc.detail})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("streamed chat failed")
+            emit({"type": "error", "status": 500, "detail": ui_text(page, "failed")})
 
     async def events():
         task = asyncio.create_task(run())
@@ -338,14 +330,28 @@ async def chat_stream(req: ChatRequest, request: Request = None) -> StreamingRes
 
 
 async def _chat_in_time(req: ChatRequest, progress: Callable[[dict], None] | None = None) -> dict:
-    """_chat under a deadline for the whole question, whatever it is waiting for (model or data)."""
+    """_chat under a deadline for the whole question, whatever it is waiting for (an earlier question of the
+    same conversation, the model or the data). Questions of one conversation run one at a time: two at once
+    would start from the same history, and the one that finished last would overwrite the other's turn."""
     seconds = app.state.settings.request_deadline_seconds
-    if not seconds:
-        return await _chat(req, progress)
     req = req.model_copy(update={"session_id": req.session_id or uuid.uuid4().hex})
     session = _session(req.session_id)
-    open_question = session.pending
-    task = asyncio.create_task(_chat(req, progress))
+    turn: dict[str, Pending | None] = {}  # the question open when this request got its turn
+
+    async def in_turn() -> dict:
+        async with session.lock:
+            turn["open"] = session.pending
+            try:
+                return await _chat(req, progress)
+            except HTTPException:
+                raise  # _chat has already put back what it took
+            except BaseException:  # cancelled or failed: the user can still answer the open question
+                session.pending = session.pending or turn["open"]
+                raise
+
+    if not seconds:
+        return await in_turn()
+    task = asyncio.create_task(in_turn())
     try:
         done, _ = await asyncio.wait({task}, timeout=seconds)
     except asyncio.CancelledError:
@@ -358,6 +364,7 @@ async def _chat_in_time(req: ChatRequest, progress: Callable[[dict], None] | Non
     # Not awaited: a data request running in a worker thread cannot be interrupted, only left behind.
     task.cancel()
     task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    open_question = turn.get("open")  # None also when the request was still waiting for its turn
     session.pending = session.pending or open_question
     log.warning("request stopped after %s seconds", seconds)
     page = language_or_default(req.language if app.state.settings.enable_multilingual else "en")
