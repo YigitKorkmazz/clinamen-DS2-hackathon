@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 class SourceRecord(BaseModel):
     dataset: str
     catalog_id: str
+    title: str = ""
     origin: Literal["api", "cache", "sample"]
     fetched_at: datetime  # when the data left the endpoint (for cache hits: the original fetch)
     endpoint: str  # URL without token

@@ -114,8 +114,14 @@ def analyse(
     in_period = {cet_date(t) for t, _ in series}
     reference = sorted(set(day_avg) & set(day_total))
     days = [d for d in reference if d in in_period]
-    if days and len(reference) >= 3:
-        usual_air, usual_traffic = median(day_avg[d] for d in reference), median(day_total[d] for d in reference)
+    usual_traffic = median(day_total[d] for d in reference) if reference else 0
+    if days and len(reference) >= 3 and usual_traffic <= 0:
+        # Most days have no counted vehicles: no "% of a usual day" exists, so the days are not assessed.
+        out["baseline_days"] = len(reference)
+        facts.append(f"A usual day has no counted vehicles at this counter (the middle value of the {len(reference)} "
+                     "days up to the end of this period is 0), so traffic on the worst days cannot be compared with usual.")
+    elif days and len(reference) >= 3:
+        usual_air = median(day_avg[d] for d in reference)
         out["baseline_days"] = len(reference)
         top = sorted(days, key=lambda d: -day_avg[d])[:HIGH_DAYS]
         standouts = [d for d in top if day_avg[d] >= STANDOUT * usual_air]

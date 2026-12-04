@@ -72,7 +72,10 @@ def test_catalogue_metadata_refreshes_without_replacing_names(catalogue):
 
 
 def test_catalogue_does_not_restore_thin_sensors_to_the_ranking(catalogue):
-    result = catalogue[2]().compare_sensors("pm10", weeks_before_latest=0)
+    tool = catalogue[2]()
+    result = tool.compare_sensors("pm10", weeks_before_latest=0)
+    assert any(f"ranking includes all {result['sensors_ranked']} sensors" in warning
+               for warning in tool.evidence.warnings)
     assert result["sensors_not_reporting"][0]["sensor_name"] == f"Catalogue place {SILENT_SENSOR}"
     assert any(r["sensor_name"] == f"Catalogue place {THIN_SENSOR}"
                for r in result["sensors_not_ranked_too_little_data"])

@@ -43,3 +43,5 @@ msairagentcomponent1:
     MEASUREMENTS_TIME_FILTER: "true"
     FETCH_WORKERS: "3"
     RATE_LIMIT_PER_MINUTE: "30"
+    # The ingress in front of the agent adds the client address to X-Forwarded-For.
+    TRUSTED_PROXY_HOPS: "1"

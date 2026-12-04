@@ -11,7 +11,7 @@ import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from statistics import mean
-from typing import Any
+from typing import Any, Literal
 
 from app import analysis, quality, traffic_analysis
 from app.connector import DataSourceError
@@ -30,6 +30,7 @@ WEEKEND = (5, 6)
 # A 'place' made only of these names a kind of thing ('bike stations'), not somewhere or one station.
 KIND_WORDS = frozenset("bike bikes bicycle bicycles hire rental sharing share docking dock station stations "
                        "street streets settlement settlements district districts".split())
+PlaceKind = Literal["all", "districts", "settlements", "streets", "bike_stations", "sensors"]
 
 
 class ContextTools:
@@ -65,9 +66,11 @@ class ContextTools:
             return refusal
         return self._run("summarize_traffic", args, self._traffic_summary, *args.values())
 
-    def describe_places(self, place: str | None = None) -> dict[str, Any]:
+    def describe_places(self, place: str | None = None, kind: PlaceKind = "all") -> dict[str, Any]:
         place = clean(place)
-        return self._run("describe_places", {"place": place}, self._places, place)
+        if kind not in ("all", "districts", "settlements", "streets", "bike_stations", "sensors"):
+            return {"error": "Unknown place kind. Use all, districts, settlements, streets, bike_stations or sensors."}
+        return self._run("describe_places", {"place": place, "kind": kind}, self._places, place, kind)
 
     def _period_gate(self, args: dict[str, Any]) -> dict[str, Any] | None:
         """These tools need only a period; the user's settled one replaces the model's."""
@@ -437,37 +440,64 @@ class ContextTools:
 
     # ---- places ----------------------------------------------------------------------
 
-    def _optional(self, load) -> list:
+    def _optional(self, load, sources: dict | None = None) -> list:
         """A reference dataset, or an empty list (with a warning) when it cannot be read."""
         try:
             items, source = load()
         except (DataSourceError, DatasetNotConfigured) as exc:
             self.evidence.warn(self._text("not_retrieved", error=exc))
             return []
-        self._note_source(source)
+        if sources is None:
+            self._note_source(source)
+        else:
+            sources[source.dataset] = source
         return items
 
-    def _places(self, place: str | None) -> dict[str, Any]:
-        districts = self._optional(self.repo.districts)
-        settlements = self._optional(self.repo.settlements)
-        streets = self._optional(self.repo.streets)
-        stations = self._optional(self.repo.bike_stations)
+    def _places(self, place: str | None, kind: PlaceKind = "all") -> dict[str, Any]:
+        if place and all(word in KIND_WORDS for word in re.findall(r"\w+", fold(place))):
+            if kind == "all" and any(word in fold(place).split() for word in ("bike", "bikes", "bicycle", "bicycles")):
+                kind = "bike_stations"
+            place = None
+        sources = {}
+        districts = self._optional(self.repo.districts, sources) if kind in ("all", "districts") else []
+        settlements = self._optional(self.repo.settlements, sources) if kind in ("all", "settlements") else []
+        streets = self._optional(self.repo.streets, sources) if kind in ("all", "streets", "settlements") else []
+        stations = self._optional(self.repo.bike_stations, sources) if kind in ("all", "bike_stations") else []
         try:
-            sensors = self._all_sensors()
+            sensors = self.repo.sensors()[0] if kind in ("all", "sensors") else []
         except (DataSourceError, DatasetNotConfigured, ToolError):
             sensors = []
-        if not any((districts, settlements, streets, stations)):
+        if not any((districts, settlements, streets, stations, sensors)) and not sources:
             raise ToolError("None of the place datasets could be read.")
         placed = [s for s in sensors if s.area or not self.repo.sensors_are_derived]
-        if place and all(word in KIND_WORDS for word in re.findall(r"\w+", fold(place))):
-            place = None  # otherwise 'bike' would find only the station called "Bike Center"
-        notes = {"bike_availability": "not_in_the_data (only the station names and number of slots)",
-                 "sensor_coordinates": "available" if any(s.lat is not None and s.lon is not None for s in sensors)
-                                       else "not_in_the_data",
-                 "counter_locations": "in_the_counter_list" if self.repo.has("traffic_counters") else "not_in_the_data",
-                 "bike_station_coordinates": "not_in_the_data"}
+        notes = {}
+        if kind in ("all", "bike_stations"):
+            notes.update(bike_availability="not_in_the_data (only the station names and number of slots)",
+                         bike_station_coordinates="not_in_the_data")
+        if kind in ("all", "sensors"):
+            notes["sensor_coordinates"] = "available" if any(s.lat is not None and s.lon is not None for s in sensors) else "not_in_the_data"
+
+        def finish(result):
+            # Loading a reference list to search it does not make it a source of a match in another list.
+            used = set(sources) if not place or result.get("status") == "not_found" else set()
+            for field, dataset in (("districts", "city_districts"), ("settlements", "settlements"),
+                                   ("streets", "streets"), ("bike_stations", "bike_stations")):
+                if result.get(field):
+                    used.add(dataset)
+            if result.get("settlements"):
+                used.add("streets")  # listed street counts, including zero, come from this list
+            for dataset in sources.keys() & used:
+                self._note_source(sources[dataset])
+            # An outline is a source only where the result uses it (an area); a remembered outline of an area
+            # that is merely listed is not.
+            names = {r["name"] for field in ("districts", "settlements") for r in result.get(field, []) if "area_km2" in r}
+            for area in [*districts, *settlements]:
+                if area.name in names and (source := self.repo.outline_sources.get(area.id)):
+                    self._note_source(source)
+            return result
+
         if place:
-            return self._one_place(place, districts, settlements, streets, stations, placed, notes)
+            return finish(self._one_place(place, districts, settlements, streets, stations, placed, notes))
 
         per_settlement: dict[str, int] = defaultdict(int)
         for street in streets:
@@ -489,7 +519,7 @@ class ContextTools:
                          + ", ".join(f"{k} {v}" for k, v in sorted(per_town.items(), key=lambda p: (-p[1], p[0]))) + ".")
         sensor_places = self._sensor_places(placed)
         self._facts(facts)
-        return {
+        result = {
             "districts": district_rows,
             "districts_are": "parts of the town of Murska Sobota",
             "settlements": [{"name": s.name, "streets_listed": per_settlement.get(s.name, 0)} for s in settlements],
@@ -502,8 +532,20 @@ class ContextTools:
             "notes": notes,
             "facts": facts,
         }
+        if kind != "all":
+            fields = {
+                "districts": {"districts", "districts_are"},
+                "settlements": {"settlements"},
+                "streets": {"streets_total"},
+                "bike_stations": {"bike_stations_total", "bike_stations_by_municipality", "bike_stations_in_Murska_Sobota"},
+                "sensors": {"air_sensors_with_a_known_place", "air_sensors_without_a_known_place"},
+            }[kind]
+            result = {k: v for k, v in result.items() if k in fields or k in ("notes", "facts")}
+        return finish(result)
 
     def _sensor_places(self, sensors: list[Sensor]) -> list[dict[str, str]]:
+        if sensors:
+            self._note_source(self.repo.sensors()[1])
         for s in sensors:
             self._add_sensor(s)
         return [{"sensor_name": s.name, "place": s.area or s.name, **({"place_status": s.place_status} if s.place_status else {})}

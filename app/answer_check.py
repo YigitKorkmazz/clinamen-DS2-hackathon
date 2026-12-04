@@ -11,6 +11,9 @@ supported language, chosen by the answer's language.
    (Catches answering a PM1 question with PM10 data.)
 3. If a comparison was incomplete, the answer must say so.
 4. The PM2.5 daily limit of 25 must be presented as a 2030 limit.
+5. A number must keep its meaning: an average is not given as a maximum (or the other way round), a
+   sensor's value is not given to another sensor, and when this turn's data request failed, numbers
+   from earlier answers are not passed off as new ones.
 
 A failed check makes the model rewrite its answer (see agent.py).
 """
@@ -245,12 +248,60 @@ def _is_user_turn(message: ModelMessage) -> bool:
     )
 
 
+# What a number under a result key measures. Only these keys count; any other number (counts, limits,
+# percentages, ids) is "other", which no check here ever treats as a mix-up.
+MEASURE_KINDS = {
+    "period_average": {"avg"}, "average": {"avg"}, "mean": {"avg"}, "daily_average": {"avg"},
+    "typical_daily_average": {"avg"}, "average_across_sensors": {"avg"},
+    "highest_hourly": {"max"}, "highest": {"max"}, "max": {"max"}, "maximum": {"max"}, "peak": {"max"},
+    "peak_hour": {"max"}, "highest_single": {"max"},
+    "highest_daily_average": {"avg", "max"}, "highest_8h_average": {"avg", "max"},
+    "lowest_hourly": {"min"}, "lowest": {"min"}, "latest_hourly": {"latest"},
+}
+
+
+def _kinds(key: str, parent: str) -> frozenset[str]:
+    """'avg', 'max', 'min', 'latest' or 'other'. {'highest_hourly': {'value': ...}} is a maximum."""
+    return frozenset(MEASURE_KINDS.get(parent if key == "value" else key, {"other"}))
+
+
+def _owner(value: dict[str, Any], owner: str | None) -> str | None:
+    if isinstance(value.get("sensor_name"), str):
+        return value["sensor_name"]
+    if isinstance(value.get("sensor"), dict) and isinstance(value["sensor"].get("name"), str):
+        return value["sensor"]["name"]
+    return owner
+
+
+def _typed_values(value: Any, out: list[tuple[float, frozenset[str], str | None]], key: str = "", parent: str = "",
+                  owner: str | None = None) -> None:
+    """Every number of a tool result with what it measures and the sensor it belongs to (None: no sensor)."""
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, (int, float)):
+        out.append((float(value), _kinds(key, parent), owner))
+    elif isinstance(value, dict):
+        owner = _owner(value, owner)
+        for k, v in value.items():
+            _typed_values(v, out, str(k), key, owner)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            _typed_values(v, out, key, parent, owner)
+
+
+def _same(value: float, a: float) -> bool:
+    return abs(value - a) <= 0.051 or (value.is_integer() and (round(a) == value or int(a) == value))
+
+
 class Grounding:
     def __init__(self, messages: list[ModelMessage], extra_text: str = ""):
         self.numbers: list[float] = []
         self.dates: set[str] = set()
         self.current_results: list[Any] = []
+        self.typed: list[tuple[float, frozenset[str], str | None]] = []  # numbers of tool results, by meaning
+        self.fresh: list[float] = []  # numbers of this turn's tool results and of the user's words
         strings: list[str] = [extra_text]
+        current_strings: list[str] = []
 
         last_prompt = max(
             (i for i, m in enumerate(messages) if _is_user_turn(m)),
@@ -265,21 +316,53 @@ class Grounding:
                             content = json.loads(content)
                         except ValueError:
                             pass
-                    _strings_and_numbers(content, strings, self.numbers)
+                    found: list[str] = []
+                    _strings_and_numbers(content, found, self.numbers)
+                    strings += found
+                    _typed_values(content, self.typed)
                     if i > last_prompt:
                         self.current_results.append(content)
+                        _strings_and_numbers(content, current_strings, self.fresh)
                 elif isinstance(part, UserPromptPart) and isinstance(part.content, str) and not _is_feedback(part):
                     strings.append(part.content)  # the user's words; never the checks' own feedback
+                    current_strings.append(part.content)
+                    self.typed += [(n, frozenset({"other"}), None) for n in _text_numbers(part.content)]
         for s in strings:
             _numbers_in_text(s, self.numbers, self.dates)
+        for s in current_strings + [extra_text]:
+            _numbers_in_text(s, self.fresh, set())
+        self.typed += [(n, frozenset({"other"}), None) for n in _text_numbers(extra_text)]
+        # A failed data request in this turn: an earlier answer's numbers must not stand in for the new ones.
+        self.request_failed = any(isinstance(r, dict) and "error" in r for r in self.current_results)
+
+    def is_fresh(self, value: float) -> bool:
+        return any(_same(value, a) for a in self.fresh)
+
+    def is_earlier_measurement(self, value: float, stated: bool = False) -> bool:
+        """A measured value of the data read so far, and nothing else there: the limit 50 is not a measurement.
+        A whole number below 10 counts only when the answer states it as a measurement (stated): such numbers
+        mostly count days or sensors, and through rounding '7 days' would otherwise match an earlier 7.4."""
+        if value.is_integer() and value < 10 and not stated:
+            return False
+        kinds = self.kinds_of(value)
+        return bool(kinds) and "other" not in kinds
+
+    def kinds_of(self, value: float) -> set[str]:
+        return {k for n, kinds, _ in self.typed if _same(value, n) for k in kinds}
+
+    def owners_of(self, value: float) -> set[str | None]:
+        """The sensors a measured value belongs to; None for a value that is not a sensor's measurement."""
+        return {owner if kinds & {"avg", "max", "min", "latest"} else None
+                for n, kinds, owner in self.typed if _same(value, n)}
 
     def grounded(self, value: float) -> bool:
-        for a in self.numbers:
-            if abs(value - a) <= 0.051:
-                return True
-            if value.is_integer() and (round(a) == value or int(a) == value):
-                return True
-        return False
+        return any(_same(value, a) for a in self.numbers)
+
+
+def _text_numbers(text: str) -> list[float]:
+    numbers: list[float] = []
+    _numbers_in_text(text, numbers, set())
+    return numbers
 
 
 # ---- the checks ------------------------------------------------------------------------------
@@ -554,6 +637,172 @@ def unsupported_cause_claims(answer: str, verdicts: set[str], language: str | No
     return out
 
 
+# ---- a number keeps its meaning ---------------------------------------------------------------------
+# Words that say what the number next to them is (accent-free, lowercase; regex parts). "Highest" alone is
+# not one: "the highest average" is an average.
+AVERAGE_WORDS = {
+    "en": (r"average\w*", r"mean"), "sl": (r"povprec\w*",), "hu": (r"atlag\w*",),
+    "de": (r"durchschnitt\w*", r"mittelwert\w*"), "it": (r"medi[aoe]",), "fr": (r"moyenne\w*",),
+    "tr": (r"ortalama\w*",), "el": (r"μεσ(?:ος|ου|ο|η|ης) (?:ορ|τιμ)\w*", r"μεσ(?:ος|ου|ο|η|ης)"),
+    "ro": (r"medi(?:a|e|ei|i|ile|ilor)",),
+}
+MAXIMUM_WORDS = {
+    "en": (r"max\w*", r"peak\w*", r"highest (?:hourly|single|reading|value|hour)\w*"),
+    "sl": (r"maks\w*", r"konic\w*", r"najvisj\w* (?:urn|posamezn|vrednost|meritev)\w*"),
+    "hu": (r"maxim\w*", r"csucsertek\w*", r"legmagasabb (?:orai|egyedi|ertek|meres)\w*"),
+    "de": (r"maxim\w*", r"hochstwert\w*", r"spitzenwert\w*"),
+    "it": (r"massim\w*", r"picco", r"picchi"), "fr": (r"maxim\w*", r"pic", r"pics", r"pointe"),
+    "tr": (r"maksimum\w*", r"zirve degeri\w*", r"en yuksek (?:saatlik|tekil|deger|olcum)\w*"),
+    "el": (r"μεγιστ\w*", r"τιμη αιχμης"), "ro": (r"maxim\w*", r"valoare\w* de varf"),
+}
+LABEL_REACH = 60  # characters: a label further from the number than this does not describe it
+
+
+def _label_pattern(table: dict[str, tuple[str, ...]], language: str | None) -> re.Pattern:
+    return re.compile(r"(?<!\w)(?:" + "|".join(_words(table, language)) + r")(?!\w)")
+
+
+def _masked(sentence: str) -> str:
+    """The sentence, accent-free, with dates, times and pollutant names blanked out (same length)."""
+    text = _plain(sentence)
+    for pattern in (LOCAL_YMD, LOCAL_DATE, DATE, TIME, NOISE, DAY_OF_MONTH):
+        text = pattern.sub(lambda m: " " * len(m.group(0)), text)
+    return text
+
+
+def _labels(low: str, language: str | None) -> list[tuple[re.Match, str]]:
+    average, maximum = _label_pattern(AVERAGE_WORDS, language), _label_pattern(MAXIMUM_WORDS, language)
+    return [(m, "avg") for m in average.finditer(low)] + [(m, "max") for m in maximum.finditer(low)]
+
+
+def _label_of(n: re.Match, numbers: list[re.Match], labels: list[tuple[re.Match, str]]) -> str | None:
+    """'avg' or 'max': the nearest measure label that describes number n; None when no label does."""
+    best = None
+    for m, kind in labels:
+        gap = n.start() - m.end() if m.end() <= n.start() else m.start() - n.end() if m.start() >= n.end() else -1
+        lo, hi = (m.end(), n.start()) if m.end() <= n.start() else (n.end(), m.start())
+        if gap < 0 or gap > LABEL_REACH or any(lo <= o.start() < hi for o in numbers if o is not n):
+            continue  # overlapping, too far, or another number is closer to the label
+        if best is None or gap < best[0]:
+            best = (gap, kind)
+    return best[1] if best else None
+
+
+def mixed_up_numbers(answer: str, g: "Grounding", language: str | None) -> list[str]:
+    """Numbers given as an average that the data has only as a maximum (or the other way round)."""
+    out = []
+    for sentence in _sentences(answer):
+        text = _masked(sentence)
+        low = text.lower()
+        if len(low) != len(text):
+            continue
+        numbers = list(NUMBER.finditer(text))
+        labels = _labels(low, language)
+        for n in numbers:
+            label = _label_of(n, numbers, labels)
+            if label is None:
+                continue
+            for value in _readings(n.group(0)):
+                kinds = g.kinds_of(value)
+                if not kinds or "other" in kinds:
+                    continue
+                if label == "avg" and "avg" not in kinds or label == "max" and "max" not in kinds:
+                    out.append(n.group(0))
+                    break
+    return list(dict.fromkeys(out))
+
+
+# Right after a number: a concentration unit makes it a measurement; a word for what is counted makes it a
+# count ("7 days", "7-day", "1 sensor", "7 gün", "8 Stunden"). Accent-free stems, every supported language.
+UNIT_AFTER = re.compile(r"\s*(?:µg|μg|ug)\s*/", re.IGNORECASE)
+COUNT_AFTER = re.compile(
+    r"[\s-]*(?:day|hour|week|month|sensor|reading|station|time|counter|record"
+    r"|dan|dni|dnev|ur[aei]?(?!\w)|ur |tedn|senzor|meritev|mesec|postaj"
+    r"|nap|ora|het|szenzor|meres|honap|allomas"
+    r"|tag|stund|woche|monat|messung|messstation"
+    r"|giorn|or[ae](?!\w)|settiman|mes[ei](?!\w)|sensor|misur|stazion"
+    r"|jour|heure|semaine|mois|capteur|mesure"
+    r"|gun|saat|hafta|ay(?!\w)|olcum|istasyon"
+    r"|ημερ|ωρ|εβδομ|μην|αισθητ|μετρησ|σταθμ"
+    r"|zi(?:le)?(?!\w)|or[ae](?!\w)|saptaman|lun[ai]|senzor|masurat|statii)", re.IGNORECASE)
+
+
+def stated_measurements(answer: str, language: str | None) -> set[float]:
+    """Values the answer states as a measurement: followed by a concentration unit ('8 µg/m³'), or described
+    by a measure label ('the average was 8') and not counting something ('the average over 7 days')."""
+    out: set[float] = set()
+    for sentence in _sentences(answer):
+        plain, text = _plain(sentence), _masked(sentence)  # same length: the unit is read where NOISE blanked it
+        low = text.lower()
+        if len(low) != len(text):
+            continue
+        numbers = list(NUMBER.finditer(text))
+        labels = _labels(low, language)
+        for n in numbers:
+            rest = plain[n.end():]
+            if UNIT_AFTER.match(rest) or not COUNT_AFTER.match(rest) and _label_of(n, numbers, labels):
+                out.update(_readings(n.group(0)))
+    return out
+
+
+def misattributed_numbers(answer: str, g: "Grounding", sensor_names: list[str]) -> list[tuple[str, str]]:
+    """(sensor, value) for a value given to the wrong sensor.
+
+    A value that belongs to a sensor named in the same sentence must stand next to that name: the nearest name
+    before it or the nearest after it ("Rakičan averaged 31.4", "the 31.4 at Rakičan"). The first value after a
+    name is that name's own, since the subject usually comes first ("Rakičan averaged 18.6, Center 18.6" gives
+    Center's value to Rakičan); not when the name already has its own value just before it ("the 31.4 at
+    Rakičan, against 18.6 at Center"). A sentence that names one sensor and gives it only other sensors' values
+    is wrong too ("Center averaged 31.4")."""
+    names = [n for n in dict.fromkeys(sensor_names) if n and len(fold(n)) >= 3]
+    out = []
+    for sentence in _sentences(answer):
+        text = _masked(sentence)
+        low = text.lower()
+        if len(low) != len(text):
+            continue
+        spans: list[tuple[int, int, str]] = []
+        for n in sorted(names, key=lambda n: -len(fold(n))):  # longest first: "MS Center" before "Center"
+            for m in re.finditer(rf"(?<!\w){re.escape(fold(n))}(?!\w)", low):
+                if not any(a < m.end() and m.start() < b for a, b, _ in spans):
+                    spans.append((m.start(), m.end(), n))
+        if not spans:
+            continue
+        spans.sort()
+        for a, b, _ in spans:  # digits inside a sensor name are not values
+            text = text[:a] + " " * (b - a) + text[b:]
+        named = {n for _, _, n in spans}
+        values = [(m, g.owners_of(v)) for m in NUMBER.finditer(text) for v in _readings(m.group(0))[:1]]
+        measured = [(m, o) for m, o in values if o and None not in o]
+        # Values of a sensor this sentence does not name have nothing to be compared with.
+        relevant = [(m, o) for m, o in measured if o & named]
+        preceding, following = [], []  # per name: the values between it and the name before / after it
+        for i, (a, b, _) in enumerate(spans):
+            start, end = spans[i - 1][1] if i else 0, spans[i + 1][0] if i + 1 < len(spans) else len(text)
+            preceding.append([(m, o) for m, o in relevant if start <= m.start() and m.end() <= a])
+            following.append([m for m, o in relevant if b <= m.start() and m.end() <= end])
+        claimed: dict[int, str] = {}  # start of a value -> the name it must belong to
+        for i, (_, _, name) in enumerate(spans):
+            if not following[i] or preceding[i] and name in preceding[i][-1][1]:
+                continue
+            # When the next name has no value after it, "above the 18.6 at Center" reads just as well.
+            if i + 1 == len(spans) or following[i + 1]:
+                claimed[following[i][0].start()] = name
+        for m, owners in relevant:
+            before = [n for a, b, n in spans if b <= m.start()]
+            after = [n for a, b, n in spans if a >= m.end()]
+            beside = {x for x in (before[-1] if before else None, after[0] if after else None) if x}
+            if m.start() in claimed:
+                beside = {claimed[m.start()]}
+            if not owners & beside:
+                out.append((next(iter(beside)) if beside else spans[0][2], m.group(0)))
+                break
+        else:
+            if len(named) == 1 and measured and all(not o & named for _, o in measured):
+                out.append((spans[0][2], measured[0][0].group(0)))
+    return out
+
+
 def requested_pollutants(question: str) -> set[str]:
     q = _plain(question)  # case is kept: see POLLUTANT_PATTERNS
     return {key for key, pattern in POLLUTANT_PATTERNS.items() if re.search(pattern, q, re.IGNORECASE)}
@@ -629,6 +878,37 @@ def check_answer(
             "These numbers do not appear in the tool results: " + listed
             + ". Use only numbers from the tool results. If there are no readings, say that there is no data;"
             " never report 0 as an average.", listed))
+
+    # 1a. a failed data request: numbers that only an earlier turn's data holds are not this answer's
+    if g.request_failed:
+        stated = stated_measurements(answer, language)
+        stale = [m.group(0) for m in NUMBER.finditer(text)
+                 if not any(g.is_fresh(v) for v in _readings(m.group(0)))
+                 and any(g.is_earlier_measurement(v, v in stated) for v in _readings(m.group(0)))]
+        if stale:
+            listed = ", ".join(dict.fromkeys(stale))
+            problems.append(Problem("stale_numbers",
+                "The data request for this question failed, so there are no new figures. These numbers come from an"
+                " earlier answer, not from this question's data: " + listed + ". Do not give them as the answer;"
+                " say that the data could not be read.", listed))
+
+    # 1b. an average must not be given as a maximum, nor the other way round
+    if mixed := mixed_up_numbers(answer, g, language):
+        listed = ", ".join(mixed)
+        problems.append(Problem("measure",
+            "These numbers are given as the wrong measure: " + listed + ". In the tool results each is a period"
+            " average or a highest (maximum) value, not the other. Use period_average for the average and"
+            " highest_hourly for the maximum.", listed))
+
+    # 1c. a value must belong to the sensor it is given for
+    sensor_names = [row.get("sensor_name") for r in g.current_results if isinstance(r, dict)
+                    for row in _ranking_rows(r) if isinstance(row, dict)]
+    sensor_names += [r["sensor"].get("name") for r in g.current_results
+                     if isinstance(r, dict) and isinstance(r.get("sensor"), dict)]
+    for name, value in misattributed_numbers(answer, g, [n for n in sensor_names if isinstance(n, str)])[:1]:
+        problems.append(Problem("sensor_value",
+            f"The value {value} is given for {name}, but in the tool results it belongs to another sensor."
+            f" Give {name} its own values.", f"{name}: {value}"))
 
     # 2. answer the pollutant that was asked about
     asked = requested_pollutants(question) if asked_pollutants is None else asked_pollutants
