@@ -71,6 +71,9 @@ class Session:
     pending: Pending | None = None  # the open clarifying question and the request it belongs to
     last_frame: Frame | None = None  # the user's explicit choices in the last answered request
     small_talk: list[tuple[str, str]] = field(default_factory=list)  # recent greetings and replies, no data
+    # One request at a time per conversation: two at once would each start from the same history, and the
+    # one that finished last would overwrite the other's turn.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class Reply(BaseModel):
@@ -247,13 +250,24 @@ def _model_problem(language: str, detail: str) -> str:
     return ui_text(language, "model_problem", detail=detail)
 
 
+def _client_address(request: Request) -> str:
+    """Who is asking, for the rate limit. X-Forwarded-For is written by the client unless a proxy rewrites it,
+    so it counts only with TRUSTED_PROXY_HOPS set: the entry that many places from the right was added by
+    the nearest trusted proxy; anything further left may be forged."""
+    peer = request.client.host if request.client else "unknown"
+    hops = app.state.settings.trusted_proxy_hops
+    if hops <= 0:
+        return peer
+    chain = [part.strip() for part in request.headers.get("x-forwarded-for", "").split(",") if part.strip()]
+    return chain[-hops] if len(chain) >= hops else peer
+
+
 def _throttle(request: Request | None, language: str | None = None) -> None:
     """429 when one client asks too fast (RATE_LIMIT_PER_MINUTE; 0 = off)."""
     limiter = getattr(app.state, "limiter", None)
     if request is None or limiter is None:
         return
-    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    client = forwarded or (request.client.host if request.client else "unknown")
+    client = _client_address(request)
     wait = limiter.check(client)
     if wait:
         language = language_or_default(language if app.state.settings.enable_multilingual else "en")
@@ -264,7 +278,10 @@ def _throttle(request: Request | None, language: str | None = None) -> None:
 @app.post("/api/chat")
 async def chat(req: ChatRequest, request: Request = None) -> dict:
     _throttle(request, req.language)
-    return await _chat_in_time(req)
+    if not req.session_id:
+        return await _chat_in_time(req)
+    async with _session(req.session_id).lock:
+        return await _chat_in_time(req)
 
 
 @app.post("/api/chat/stream")
@@ -286,19 +303,20 @@ async def chat_stream(req: ChatRequest, request: Request = None) -> StreamingRes
 
     async def run() -> None:
         session = _session(req.session_id)
-        previous_pending = session.pending
-        try:
-            result = await _chat_in_time(req, emit)
-            emit({"type": "result", "data": result})
-        except asyncio.CancelledError:
-            session.pending = session.pending or previous_pending
-            raise
-        except HTTPException as exc:
-            emit({"type": "error", "status": exc.status_code, "detail": exc.detail})
-        except Exception:
-            session.pending = session.pending or previous_pending
-            log.exception("streamed chat failed")
-            emit({"type": "error", "status": 500, "detail": ui_text(page, "failed")})
+        async with session.lock:  # the question this request answers is the one open once it gets its turn
+            previous_pending = session.pending
+            try:
+                result = await _chat_in_time(req, emit)
+                emit({"type": "result", "data": result})
+            except asyncio.CancelledError:
+                session.pending = session.pending or previous_pending
+                raise
+            except HTTPException as exc:
+                emit({"type": "error", "status": exc.status_code, "detail": exc.detail})
+            except Exception:
+                session.pending = session.pending or previous_pending
+                log.exception("streamed chat failed")
+                emit({"type": "error", "status": 500, "detail": ui_text(page, "failed")})
 
     async def events():
         task = asyncio.create_task(run())

@@ -76,6 +76,9 @@ class Settings(BaseSettings):
     scope_ttl_seconds: int = 300  # how long the dataset's first/latest timestamp is remembered
 
     rate_limit_per_minute: int = 30  # questions per client per minute; 0 = unlimited
+    # Proxies in front of the app that append the client's address to X-Forwarded-For. 0 = the header is
+    # ignored (a client could send any value); 1 = one reverse proxy or ingress, as in the DS2 deployment.
+    trusted_proxy_hops: int = 0
 
     sample_dir: Path = ROOT / "sample_data"
     knowledge_dir: Path = ROOT / "knowledge"

@@ -209,6 +209,7 @@ If the file already exists, edit it directly. Restart the app after changing set
 | `FETCH_WORKERS` | `3` | Parallel page / day requests to the Connector. `1` = strictly sequential. |
 | `SCOPE_TTL_SECONDS` | `300` | How long the dataset's first/latest timestamp is remembered between questions. |
 | `RATE_LIMIT_PER_MINUTE` | `30` | Questions per client per minute (`429` above it). `0` = unlimited. |
+| `TRUSTED_PROXY_HOPS` | `0` | Reverse proxies in front of the app that append the client address to `X-Forwarded-For`. `0` ignores the header (a client can write any value into it); the chart sets `1` for the DS2 ingress. |
 | `ENABLE_MULTILINGUAL` | `true` | Understand and answer in English, Slovenian, Hungarian, German, Italian, French, Turkish, Greek and Romanian. `false`: English only. |
 | `PAGE_SIZE` | `1000` | Requested dataset page size; values above 1000 are cut. |
 | `MAX_PAGES` | `25` | Maximum pages per fetch. |

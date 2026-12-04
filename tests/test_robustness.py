@@ -179,13 +179,32 @@ def test_anthropic_probe_reports_a_rejected_key(monkeypatch):
 
 
 def test_one_client_is_limited_but_another_is_not(monkeypatch, tmp_path, scripted_interpretation):
-    with start(monkeypatch, tmp_path, RATE_LIMIT_PER_MINUTE="2") as c:
+    with start(monkeypatch, tmp_path, RATE_LIMIT_PER_MINUTE="2", TRUSTED_PROXY_HOPS="1") as c:
         c.app.state.model = FunctionModel(chatty)
         ask = lambda ip: c.post("/api/chat", json={"message": "Which sensors are there?"}, headers={"x-forwarded-for": ip})
         assert ask("10.0.0.1").status_code != 429 and ask("10.0.0.1").status_code != 429
         blocked = ask("10.0.0.1")
         assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) >= 1
         assert ask("10.0.0.2").status_code != 429
+
+
+def test_a_forged_forwarded_header_does_not_get_round_the_limit(monkeypatch, tmp_path, scripted_interpretation):
+    """Without a trusted proxy the header is the client's own words: three addresses are still one client."""
+    with start(monkeypatch, tmp_path, RATE_LIMIT_PER_MINUTE="1") as c:
+        c.app.state.model = FunctionModel(chatty)
+        ask = lambda ip: c.post("/api/chat", json={"message": "Which sensors are there?"}, headers={"x-forwarded-for": ip})
+        assert ask("10.0.0.1").status_code != 429
+        assert ask("10.0.0.2").status_code == 429 and ask("10.0.0.3").status_code == 429
+
+
+def test_behind_a_proxy_only_the_address_it_added_counts(monkeypatch, tmp_path, scripted_interpretation):
+    """The proxy appends the real address; whatever the client wrote before it is ignored."""
+    with start(monkeypatch, tmp_path, RATE_LIMIT_PER_MINUTE="1", TRUSTED_PROXY_HOPS="1") as c:
+        c.app.state.model = FunctionModel(chatty)
+        ask = lambda forged: c.post("/api/chat", json={"message": "Which sensors are there?"},
+                                    headers={"x-forwarded-for": f"{forged}, 203.0.113.9"})
+        assert ask("10.0.0.1").status_code != 429
+        assert ask("10.0.0.2").status_code == 429
 
 
 def test_rate_limit_can_be_switched_off(monkeypatch, tmp_path, scripted_interpretation):

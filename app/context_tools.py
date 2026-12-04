@@ -488,7 +488,9 @@ class ContextTools:
                 used.add("streets")  # listed street counts, including zero, come from this list
             for dataset in sources.keys() & used:
                 self._note_source(sources[dataset])
-            names = {r["name"] for field in ("districts", "settlements") for r in result.get(field, [])}
+            # An outline is a source only where the result uses it (an area); a remembered outline of an area
+            # that is merely listed is not.
+            names = {r["name"] for field in ("districts", "settlements") for r in result.get(field, []) if "area_km2" in r}
             for area in [*districts, *settlements]:
                 if area.name in names and (source := self.repo.outline_sources.get(area.id)):
                     self._note_source(source)

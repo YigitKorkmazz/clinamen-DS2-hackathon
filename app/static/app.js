@@ -1003,8 +1003,10 @@
   function load() {
     try { return JSON.parse(localStorage.getItem(STORE)) || []; } catch { return []; }
   }
+  // The 50 most recently used chats: new chats are appended, so the first 50 would drop the newest.
+  const newestChats = (list) => [...list].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 50);
   function save() {
-    try { localStorage.setItem(STORE, JSON.stringify(chats.slice(0, 50))); } catch { /* storage full: keep in memory */ }
+    try { localStorage.setItem(STORE, JSON.stringify(newestChats(chats))); } catch { /* storage full: keep in memory */ }
   }
   const active = () => chats.find((c) => c.id === activeId) || null;
 
