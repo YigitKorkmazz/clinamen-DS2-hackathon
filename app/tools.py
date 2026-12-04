@@ -1109,19 +1109,24 @@ class AirQualityTools(OverviewTools, ContextTools):
         if pct < analysis.COMPARABLE_COMPLETENESS * 100:
             self.evidence.warn(self._text("low_completeness", sensor=sensor.name, pct=pct))
 
-    def _chart(self, key: str, start: datetime, end: datetime, data: list[tuple[Sensor, list]], force_hourly: bool = False) -> None:
+    def _chart(self, key: str, start: datetime, end: datetime, data: list[tuple[Sensor, list]], force_hourly: bool = False,
+               max_series: int | None = None) -> None:
         info = self.limits["pollutants"][key]
         granularity = "hour" if force_hourly or end - start <= timedelta(days=HOURLY_CHART_MAX_DAYS) else "day"
         # Prefer the limit in force now; fall back to the 2030 one (its label says so).
         matching = [c for c in info.get("checks", []) if c["averaging"] == granularity]
         check = next((c for c in matching if c["in_force"] == "now"), matching[0] if matching else None)
+        lines = [ChartSeries(name=s.name, points=analysis.chart_points(series, granularity, start, end)) for s, series in data]
+        lines = [line for line in lines if any(value is not None for _, value in line.points)][:max_series]
+        if data and not lines:
+            return  # a legend without a single line would only mislead
         self.evidence.charts.append(
             ChartSpec(
                 title=self._text("chart_hourly" if granularity == "hour" else "chart_daily",
                                  name=evidence_text.pollutant_name(self._lang, key, info["name"])),
                 unit=info["unit"],
                 granularity=granularity,
-                series=[ChartSeries(name=s.name, points=analysis.chart_points(series, granularity, start, end)) for s, series in data],
+                series=lines,
                 limit_value=check["value"] if check else None,
                 limit_label=evidence_text.limit_label(self._lang, check["label"]) if check else None,
             )

@@ -14,7 +14,7 @@ from typing import Any
 from app import analysis, quality
 from app.connector import DataSourceError
 from app.datasets import DATASETS, DatasetNotConfigured
-from app.repository import POLLUTANTS, Sensor
+from app.repository import POLLUTANTS, Sensor, fold
 from app.timeutil import cet_date
 from app.tool_args import clean, clean_ids
 
@@ -34,6 +34,7 @@ class OverviewTools:
         start_date: str | None = None,
         end_date: str | None = None,
         weeks_before_latest: int | None = None,
+        district: str | None = None,
     ) -> dict[str, Any]:
         args = {"sensor_ids": clean_ids(sensor_ids), "pollutants": clean_ids(pollutants),
                 "start_date": clean(start_date), "end_date": clean(end_date),
@@ -45,7 +46,17 @@ class OverviewTools:
         if self.frame:  # the user's own choices, if any; otherwise the defaults
             args["sensor_ids"] = list(self.frame.sensors) or None
             args["pollutants"] = list(self.frame.pollutants) or None
-        return self._run("air_overview", args, self._overview, *args.values())
+        wanted = fold(clean(district) or "").strip().removesuffix(" district").strip()
+        name = None
+        if wanted and not (self.frame and self.frame.sensors):
+            inside = {sid: d for sid, d in self._sensor_districts().items() if fold(d) == wanted}
+            if not inside:
+                return {"error": f"No air sensor can be placed in a district called '{district}'. Say so."}
+            args["sensor_ids"], name = sorted(inside), next(iter(inside.values()))
+        result = self._run("air_overview", args, self._overview, *args.values())
+        if name and "facts" in result:
+            result["only_sensors_in_district"] = name
+        return result
 
     def describe_data(self) -> dict[str, Any]:
         return self._run("describe_data", {}, self._describe_data)
@@ -175,7 +186,7 @@ class OverviewTools:
             lines.append(self._latest_day_line(name, unit, latest))
         if not limit and info.get("checks") == []:
             block["no_limit"] = f"There is no EU limit value for {name}."
-        self._chart(key, start, end, [(s, series) for s, series, _ in used[:CHART_SENSORS]])
+        self._chart(key, start, end, [(s, series) for s, series, _ in used], max_series=CHART_SENSORS)
         return block, lines, limit_line
 
     @staticmethod

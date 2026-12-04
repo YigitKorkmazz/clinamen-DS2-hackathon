@@ -287,6 +287,7 @@ def air_overview(
     weeks_before_latest: int | str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
+    district: str | None = None,
 ) -> dict:
     """The air in general over a period, across sensors: averages, the highest sensor, the latest day and the
     limit checks. For general questions only; the settled pollutants and sensors are applied by the system.
@@ -297,9 +298,10 @@ def air_overview(
         weeks_before_latest: 0 = the most recent 7 days with data, 1 = the 7 days before that, and so on.
         start_date: Only when the user gives dates: first day, YYYY-MM-DD.
         end_date: Only when the user gives dates: last day, YYYY-MM-DD.
+        district: A city district the user asks about, such as Center: only its sensors are used.
     """
     return _call_tool(ctx, "air_overview", ctx.deps.tools.air_overview,
-                      sensor_ids, pollutants, start_date, end_date, weeks_before_latest)
+                      sensor_ids, pollutants, start_date, end_date, weeks_before_latest, district)
 
 
 @agent.tool

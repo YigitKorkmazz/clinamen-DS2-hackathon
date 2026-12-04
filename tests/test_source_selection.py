@@ -50,7 +50,8 @@ def test_air_and_traffic_questions_keep_necessary_dependencies(catalogue):
     assert keys(districts) == {"air_sensors", "air_measurements", "city_districts", "geo"}
     traffic = tools()
     traffic.summarize_traffic(start_date="2026-10-26", end_date="2026-11-01")
-    assert keys(traffic) == {"traffic_counts"}
+    # counters are named and placed in a district, so those lists are sources too
+    assert keys(traffic) == {"traffic_counts", "traffic_counters", "city_districts", "geo"}
     joined = tools()
     joined.check_traffic("pm10", sensor_id="5416", start_date="2026-10-26", end_date="2026-11-01")
     assert keys(joined) == {"air_sensors", "air_measurements", "traffic_counters", "traffic_counts"}
