@@ -173,7 +173,7 @@ def test_overview_with_one_reading_per_sensor_gives_no_average(tmp_path):
         assert block["status"] == "too_few_readings"
         assert "average_across_sensors" not in block and "highest_sensor" not in block
         assert {r["sensor_name"] for r in block["sensors_with_too_few_readings"]} == {"Sensor 1", "Sensor 2", "Sensor 3"}
-        assert block["limit"]["verdict"] == "cannot_be_judged"
+        assert block["limit"]["verdict"] == "cannot_be_checked"
     assert any("too few readings to say how the air was" in f for f in result["facts"])
     assert not any("average across" in f for f in result["facts"])
 
@@ -181,10 +181,10 @@ def test_overview_with_one_reading_per_sensor_gives_no_average(tmp_path):
 def test_overview_keeps_thin_sensors_out_of_the_ranking_and_names_them(tmp_path):
     result = sparse_tools(tmp_path, covered=True).air_overview(start_date="2026-11-08", end_date="2026-11-14")
     pm10 = result["pollutants"][0]
-    assert pm10["average_across_sensors"] == 20.0 and pm10["highest_sensor"]["sensor_name"] == "Sensor 4"
-    assert [r["sensor_name"] for r in pm10["left_out_readings_in_under_25_percent_of_hours"]] == [
+    assert pm10["average_across_sensors"] == 20.0 and pm10["only_sensor_in_the_average"]["sensor_name"] == "Sensor 4"
+    assert pm10["left_out_of_the_average"]["sensor_names"] == [
         "Sensor 1", "Sensor 2", "Sensor 3"]
-    assert any("Left out of the PM10 average and of highest/lowest" in f and "Sensor 3 (1%)" in f
+    assert any("Not in the PM10 average, and not ranked highest or lowest" in f and "Sensor 3 (1%)" in f
                for f in result["facts"])
 
 

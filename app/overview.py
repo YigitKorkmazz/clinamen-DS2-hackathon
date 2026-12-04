@@ -93,7 +93,7 @@ class OverviewTools:
         self._facts([*shown, *extra_lines])
         return {
             "period": {"start": analysis.fmt_time(start), "end": analysis.fmt_time(end)},
-            "chosen_by_the_app_because_the_user_did_not": {
+            "filled_in_because_the_user_gave_none": {
                 "pollutants": not pollutants, "all_sensors": not sensor_ids},
             "sensors_reporting": len(active),
             "pollutants": blocks,
@@ -138,9 +138,8 @@ class OverviewTools:
                      f"{best['hours_with_reading']} of {data[0][2]['hours_expected']} hours, "
                      f"{best['completeness_percent']}%), so no average and no highest sensor are given."]
             if latest := self._latest_day(data):
-                block["latest_day_with_enough_readings"] = latest
-                lines.append(f"{name} on {latest['date']}, the latest day with enough readings: average across "
-                             f"{latest['sensors_judged']} sensor(s) {latest['average_across_sensors']} {unit}.")
+                block["single_latest_day_with_enough_readings"] = latest
+                lines.append(self._latest_day_line(name, unit, latest))
             return block, lines, limit_line
         used = enough
         used.sort(key=lambda d: -d[2]["period_average"])
@@ -150,28 +149,39 @@ class OverviewTools:
                     "completeness_percent": d[2]["completeness_percent"]}
 
         average = analysis.r1(mean(d[2]["period_average"] for d in used))
-        block.update({"sensors_averaged": len(used), "average_across_sensors": average, "highest_sensor": row(used[0])})
-        line = f"{name}, {span}: average across {len(used)} sensor(s) {average} {unit}"
+        block.update({"sensors_averaged": len(used), "average_across_sensors": average})
         if len(used) > 1:
-            block["lowest_sensor"] = row(used[-1])
-            line += (f"; highest {used[0][0].name} {used[0][2]['period_average']} {unit}, "
-                     f"lowest {used[-1][0].name} {used[-1][2]['period_average']} {unit}")
+            block.update({"highest_sensor": row(used[0]), "lowest_sensor": row(used[-1])})
+            line = (f"{name}, {span}: average across {len(used)} sensors {average} {unit}; "
+                    f"highest {used[0][0].name} {used[0][2]['period_average']} {unit}, "
+                    f"lowest {used[-1][0].name} {used[-1][2]['period_average']} {unit}")
+        else:  # nothing to rank: one sensor is not "the highest"
+            block["only_sensor_in_the_average"] = row(used[0])
+            line = f"{name}, {span}: {used[0][0].name} average {average} {unit}, the only sensor in this result"
         lines = [line + "."]
         if thin:
             # kept apart from the highest/lowest above, each with its own coverage, so it is never read as ranked
-            block["left_out_readings_in_under_25_percent_of_hours"] = thin_rows[:NAMED_SENSORS]
+            block["left_out_of_the_average"] = {
+                "sensor_names": [r["sensor_name"] for r in thin_rows[:NAMED_SENSORS]], "sensor_count": len(thin),
+                "each_had_readings_in_less_than_percent_of_hours": ENOUGH_PERCENT,
+                "percent_of_hours_with_readings": {r["sensor_name"]: r["completeness_percent"]
+                                                   for r in thin_rows[:NAMED_SENSORS]}}
             listed = ", ".join(f"{r['sensor_name']} ({r['completeness_percent']}%)" for r in thin_rows[:NAMED_SENSORS])
             more = f" and {len(thin) - NAMED_SENSORS} more" if len(thin) > NAMED_SENSORS else ""
-            lines.append(f"Left out of the {name} average and of highest/lowest, readings in under {ENOUGH_PERCENT}% "
-                         f"of the hours: {listed}{more}.")
+            lines.append(f"Not in the {name} average, and not ranked highest or lowest, because each had readings in "
+                         f"less than {ENOUGH_PERCENT}% of the hours: {listed}{more}.")
         if latest := self._latest_day(data):
-            block["latest_day_with_enough_readings"] = latest
-            lines.append(f"{name} on {latest['date']}, the latest day with enough readings: average across "
-                         f"{latest['sensors_judged']} sensor(s) {latest['average_across_sensors']} {unit}.")
+            block["single_latest_day_with_enough_readings"] = latest
+            lines.append(self._latest_day_line(name, unit, latest))
         if not limit and info.get("checks") == []:
             block["no_limit"] = f"There is no EU limit value for {name}."
         self._chart(key, start, end, [(s, series) for s, series, _ in used[:CHART_SENSORS]])
         return block, lines, limit_line
+
+    @staticmethod
+    def _latest_day_line(name: str, unit: str, latest: dict[str, Any]) -> str:
+        return (f"{name} on {latest['date']} alone, the latest day with enough readings: average across "
+                f"{latest['sensors_with_enough_readings_that_day']} sensor(s) {latest['average_across_sensors']} {unit}.")
 
     @staticmethod
     def _latest_day(data) -> dict[str, Any] | None:
@@ -186,9 +196,10 @@ class OverviewTools:
         day = max(days)
         values = days[day]
         top = max(values)
-        return {"date": day.isoformat(), "sensors_judged": len(values),
+        return {"date": day.isoformat(), "sensors_with_enough_readings_that_day": len(values),
                 "average_across_sensors": analysis.r1(mean(v for v, _ in values)),
-                "highest_sensor": {"sensor_name": top[1], "daily_average": analysis.r1(top[0])}}
+                **({"highest_sensor": {"sensor_name": top[1], "daily_average": analysis.r1(top[0])}}
+                   if len(values) > 1 else {"only_sensor_that_day": top[1]})}
 
     @staticmethod
     def _overview_limit(info, data, incomplete: bool) -> tuple[dict[str, Any] | None, str | None]:
@@ -199,13 +210,13 @@ class OverviewTools:
             return None, None
         check = next((c for c in checks if c["in_force"] == "now"), checks[0])
         hourly = check["averaging"] == "hour"
-        above, below, unjudged = [], 0, 0
+        above, below, unchecked = [], 0, 0
         for s, _, summary in data:
             result = next(c for c in summary["limit_checks"] if c["rule"] == check["label"])
             evaluated = result["hours_evaluated"] if hourly else result["days_evaluated"]
             count = result["hours_above"] if hourly else result["days_above"]
             if not evaluated:
-                unjudged += 1
+                unchecked += 1
             elif count:
                 above.append({"sensor_name": s.name, ("hours_above" if hourly else "days_above"): count})
             else:
@@ -214,21 +225,23 @@ class OverviewTools:
         if above:
             verdict = "above_limit_at_some_sensors"
         elif below:
-            verdict = "no_sensor_above_on_the_days_that_could_be_judged"
+            verdict = "no_sensor_above_on_the_days_that_could_be_checked"
         else:
-            verdict = "cannot_be_judged"
+            verdict = "cannot_be_checked"
         out: dict[str, Any] = {
             "rule": check["label"], "in_force": check["in_force"], "limit": check["value"],
+            "counts_cover": "every hour of the whole period" if hourly else "every day of the whole period",
             "verdict": verdict + (analysis.IN_RECORDS_READ if incomplete else ""),
             "sensors_above_count": len(above), "sensors_above": above[:NAMED_SENSORS],
-            "sensors_judged_and_not_above": below, "sensors_with_nothing_to_judge": unjudged,
+            "sensors_checked_and_not_above": below, "sensors_with_too_few_readings_to_check": unchecked,
             **({"certain": False} if incomplete else {}),
         }
         unit_name = "hour(s)" if hourly else "day(s)"
         listed = ", ".join(f"{r['sensor_name']} on {r.get('days_above', r.get('hours_above'))} {unit_name}"
                            for r in above[:NAMED_SENSORS])
-        line = (f"{check['label']}: above at {len(above)} sensor(s)" + (f" ({listed})" if listed else "")
-                + f", judged and not above at {below}, not enough readings to judge at {unjudged}.")
+        line = (f"{check['label']}, over the whole period: above at {len(above)} sensor(s)"
+                + (f" ({listed})" if listed else "")
+                + f", checked and not above at {below}, too few readings to check at {unchecked}.")
         return out, line
 
     # ---- the data itself ---------------------------------------------------------

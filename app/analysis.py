@@ -193,7 +193,7 @@ def summary_facts(sensor_name: str, s: dict[str, Any]) -> list[str]:
     if s.get("no_limit"):
         facts.append(s["no_limit"])
     if s.get("days_with_too_few_readings"):
-        facts.append("Days with too few readings to judge: " + ", ".join(s["days_with_too_few_readings"]) + ".")
+        facts.append("Days with too few readings to check: " + ", ".join(s["days_with_too_few_readings"]) + ".")
     return facts
 
 

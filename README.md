@@ -133,7 +133,7 @@ Sources, cache status, charts, and warnings are recorded by the code. Fetch time
 | `air_overview` | Answers broad questions ("How is the air?", jogging, a briefing) across all sensors for PM10 and PM2.5, and says what it assumed. Sensors with readings in under 25% of the hours are listed apart; if every sensor is that thin, it gives no average and says there are too few readings. |
 | `describe_data` | Answers questions about the datasets: fields, units, source, time range and updates (`knowledge/data_catalogue.json` plus live counts). |
 
-Requests unrelated to the pilot are declined politely without reading any data.
+Requests unrelated to the pilot are declined politely without reading any data. A message that the model provider's content filter blocks also gets a polite refusal instead of an error, and is not retried.
 
 Supported pollutant codes: `pm10`, `pm25`, `no2`, `o3`, and `pm1`. A supported code does not mean every sensor measures that pollutant.
 
