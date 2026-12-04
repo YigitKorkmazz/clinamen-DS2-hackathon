@@ -383,6 +383,7 @@ class AirQualityTools(OverviewTools, ContextTools):
         rows = analysis.ranking_rows(ranking)
         for row in rows:
             row["sensor_name"] = names[row["sensor_id"]]
+        self.evidence.leading_sensor = rows[0]["sensor_id"] if rows else None
         incomplete = self._read_incomplete(source)
         facts = self._ranking_facts(key, period, ranking, names, summaries, read_incomplete=bool(incomplete))
         if incomplete:

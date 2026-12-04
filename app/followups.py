@@ -46,6 +46,15 @@ def follow_ups(frame: Frame, scope: DataScope | None, evidence: Evidence) -> lis
                 comparison("PM10", "period_average", Period(weeks_back=0), all_sensors=True))
         return suggestions
 
+    if evidence.traffic_overlap_week and len(frame.pollutants) == 1 and frame.pollutants[0] in POLLUTANTS:
+        # the days asked about have no traffic counts: offer the latest week that has them
+        span = phrase(lang, "period_range", **evidence.traffic_overlap_week)
+        name = POLLUTANTS[frame.pollutants[0]]
+        message = (sentence(lang, "traffic_week_sensor", pollutant=name, sensor=frame.sensors[0], period=span)
+                   if len(frame.sensors) == 1 else sentence(lang, "traffic_week", pollutant=name, period=span))
+        add(sentence(lang, "label_traffic_week"), message)
+        return suggestions
+
     if frame.intent == "overview":
         if evidence.periods:
             try:
@@ -57,15 +66,6 @@ def follow_ups(frame: Frame, scope: DataScope | None, evidence: Evidence) -> lis
             for key in keys:
                 label = sentence(lang, "label_inventory", pollutant=POLLUTANTS[key])
                 add(label, comparison(POLLUTANTS[key], "period_average", used, all_sensors=True))
-        return suggestions
-
-    if evidence.traffic_overlap_week and len(frame.pollutants) == 1 and frame.pollutants[0] in POLLUTANTS:
-        # the days asked about have no traffic counts: offer the latest week that has them
-        span = phrase(lang, "period_range", **evidence.traffic_overlap_week)
-        name = POLLUTANTS[frame.pollutants[0]]
-        message = (sentence(lang, "traffic_week_sensor", pollutant=name, sensor=frame.sensors[0], period=span)
-                   if len(frame.sensors) == 1 else sentence(lang, "traffic_week", pollutant=name, period=span))
-        add(sentence(lang, "label_traffic_week"), message)
         return suggestions
 
     # Tool errors and unavailable measurements should not create misleading next steps.

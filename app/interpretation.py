@@ -327,7 +327,8 @@ async def interpret_request(text: str, scope: DataScope | None, model: Model, mo
     if multilingual:
         translator = native_normalizer if native else normalizer
         language_hint = pending.frame.language if pending else previous.language if previous else ui_language or "en"
-        places = sorted({s.area for s in scope.sensors if s.area}) if scope else []
+        places = sorted({p for s in scope.sensors for p in (s.area, s.name)
+                         if p and p != f"Sensor {s.id}"}) if scope else []
         normalized = await translator.run(json.dumps({"context_language": language_hint, "message": text,
                                                       "sensor_places": places}, ensure_ascii=False),
             deps=text, model=model, model_settings={**model_settings, "max_tokens": 900}, usage_limits=UsageLimits(request_limit=3))
@@ -451,6 +452,8 @@ def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | 
         known = {s.id for s in scope.sensors} if scope else set()
         quoted = match_sensors(value.evidence.get("sensor", text), scope.sensors) if scope else []
         frame.sensors = [sid for sid in value.sensors if sid in known and (not quoted or sid in quoted)]
+        if frame.intent == "overview" and frame.sensors:
+            frame.sensors = quoted or frame.sensors  # "the air in Rakičan" covers every sensor of that name
     if value.all_sensors and frame.intent == "single" and not frame.sensors:
         frame.intent = "compare"  # 'at all sensors' leaves no single sensor to ask about
     if value.period:
@@ -482,6 +485,6 @@ def resolve_interpretation(value: Interpretation, text: str, scope: DataScope | 
     if frame.intent == "compare" and value.sensors and len(frame.sensors) == 1:
         # A comparison needs two sides. "Compare it with X" adds X to the sensor(s) just discussed;
         # with nothing to add it to, X is compared with all sensors.
-        earlier = base.sensors if relation == "follow_up" and base else []
+        earlier = (base.sensors or base.discussed) if relation == "follow_up" and base else []
         frame.sensors = [*earlier, *frame.sensors] if earlier and frame.sensors[0] not in earlier else []
     return frame, relation

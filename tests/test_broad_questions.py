@@ -11,10 +11,11 @@ from pydantic_ai.models.function import FunctionModel
 
 from app import main
 from app.agent import build_model
-from app.clarify import DataScope, Frame, Period
+from app.clarify import DataScope, Frame, Period, for_follow_up, match_sensors
 from app.config import Settings
 from app.interpretation import Interpretation, resolve_interpretation
 from app.provenance import Evidence
+from app.repository import Sensor
 from app.tools import AirQualityTools
 
 
@@ -163,6 +164,17 @@ def test_compare_with_one_sensor_and_nothing_before_it_compares_all():
     assert compare_it(scope, previous, "follow_up", scope.sensors[1].id).sensors == []
 
 
+def test_compare_it_with_after_a_comparison_of_all_sensors_means_the_leader():
+    scope, repo, settings = scope_and_repo()
+    asked = Frame(question="q", intent="compare", pollutants=["pm10"], period=Period(weeks_back=0))
+    evidence = Evidence()
+    AirQualityTools(repo, settings, evidence, frame=asked, scope=scope).compare_sensors("pm10")
+    leader = evidence.leading_sensor
+    other = next(s.id for s in scope.sensors if s.id != leader)
+    frame = compare_it(scope, for_follow_up(asked, leader), "follow_up", other)
+    assert frame.sensors == [leader, other]
+
+
 def test_the_overview_and_the_analysis_tools_keep_to_their_own_requests():
     scope, repo, settings = scope_and_repo()
     broad = Frame(question="q", intent="overview", period=Period(weeks_back=0))
@@ -199,3 +211,16 @@ def test_hosted_model_calls_have_a_time_limit(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     _, settings = build_model(Settings(llm_provider="anthropic", llm_model="m", llm_timeout_seconds=12))
     assert settings["timeout"] == 12
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("PM10 on Lendavska ulica last week", ["5415"]),
+    ("How is the air in Rakičan?", ["5608", "5408"]),
+    ("And at MS Rakičan?", ["5408"]),
+    ("PM10 on Cankarjeva", ["5409"]),  # "MS" only marks the station on that street
+    ("How is the air in Murska Sobota?", []),
+])
+def test_sensors_are_found_by_the_names_in_the_sensor_list(question, expected):
+    sensors = [Sensor(sid, name, None, 46.6, 16.1) for sid, name in
+               [("5415", "Lendavska ulica"), ("5608", "Rakičan"), ("5408", "MS Rakičan"), ("5409", "MS Cankarjeva")]]
+    assert match_sensors(question, sensors) == expected

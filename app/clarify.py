@@ -161,20 +161,28 @@ def parse_metric(text: str) -> Metric | None:
     return "period_average" if mean else "highest_hourly"
 
 
+TOWN = "murska sobota"  # the town itself names no single sensor
+STATION_PREFIX = "ms "  # "MS Cankarjeva" is the station on Cankarjeva
+
+
 def match_sensors(text: str, sensors: list[Sensor]) -> list[str]:
-    """Sensors named in the text by id, area or the descriptive part of the name."""
+    """Sensors named in the text by id, name, area or the descriptive part of the name."""
     t = fold(text).replace("centre", "center")
-    out = []
+    found: list[tuple[str, int, int]] = []  # sensor id, where its id or name stands in the text
     for s in sensors:
-        keys = [fold(s.id)]
-        if s.area and len(s.area) >= 4:
-            keys.append(fold(s.area))
+        name = fold(s.name)
+        names = [name, name.removeprefix(STATION_PREFIX)]
+        if s.area:
+            names.append(fold(s.area))
         if " - " in s.name:
-            keys.append(fold(s.name.split(" - ", 1)[1]))
-        keys = [k.replace("centre", "center") for k in keys]
-        if any(re.search(rf"(?<!\w){re.escape(k)}(?!\w)", t) for k in keys):
-            out.append(s.id)
-    return out
+            names.append(fold(s.name.split(" - ", 1)[1]))
+        keys = {fold(s.id)} | ({k for k in names if len(k) >= 4} - {TOWN})
+        for k in {k.replace("centre", "center") for k in keys}:
+            found += [(s.id, *m.span()) for m in re.finditer(rf"(?<!\w){re.escape(k)}(?!\w)", t)]
+    # "MS Rakičan" is one station, not also everything called Rakičan: a longer name wins over one inside it
+    kept = {sid for sid, a, b in found
+            if not any(other != sid and x <= a and b <= y and y - x > b - a for other, x, y in found)}
+    return [s.id for s in sensors if s.id in kept]
 
 
 def reads_as_new_request(text: str) -> bool:
@@ -334,6 +342,7 @@ class Frame(BaseModel):
     metric: Metric | None = None
     pollutants: list[str] = Field(default_factory=list)
     sensors: list[str] = Field(default_factory=list)
+    discussed: list[str] = Field(default_factory=list)  # the sensor an answer put first, if none was chosen
     free_text: dict[str, str] = Field(default_factory=dict)  # unresolved legacy replies; never waive a gate
     language: Language = "en"
     clarification_note: str | None = None
@@ -709,10 +718,11 @@ def settle_unanswered(frame: Frame, slot: str) -> None:
     frame.clarification_note = None
 
 
-def for_follow_up(frame: Frame) -> Frame:
+def for_follow_up(frame: Frame, leading_sensor: str | None = None) -> Frame:
     """What the next question may inherit: the period the user was just shown (an assumed one included,
     so a follow-up like "Was it the traffic?" stays on the same days) and their own choices. The 'assumed'
     flag is dropped: the answer to the first question already said which period it used."""
     kept = frame.model_copy(deep=True)
     kept.assumed = []
+    kept.discussed = [leading_sensor] if leading_sensor and not kept.sensors else []
     return kept

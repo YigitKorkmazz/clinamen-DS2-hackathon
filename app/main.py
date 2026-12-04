@@ -467,7 +467,7 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
             raise HTTPException(502, detail=ui_text(language, "no_answer"))
         # The model could not produce an answer that passes the checks: show the code-written facts.
         done = resolved_values(frame, evidence.tool_calls)
-        session.last_frame = for_follow_up(done)
+        session.last_frame = for_follow_up(done, evidence.leading_sensor)
         names = [str(sensor.get("name") or "") for sensor in evidence.sensors]
         names += [series.name for chart in evidence.charts for series in chart.series]  # traffic counters too
         lines = await translate_lines(evidence.key_facts, language, app.state.extraction_model or app.state.model,
@@ -497,7 +497,7 @@ async def _chat(req: ChatRequest, progress: Callable[[dict], None] | None = None
         return _ask(session_id, session, result.output, frame)
     session.messages = trim_history(result.all_messages())
     done = resolved_values(frame, evidence.tool_calls)
-    session.last_frame = for_follow_up(done)
+    session.last_frame = for_follow_up(done, evidence.leading_sensor)
     return {
         "session_id": session_id,
         "type": "answer",
