@@ -412,7 +412,9 @@ class Frame(BaseModel):
         for_check: the text the answer checks treat as the question, where only dates the
         user chose count as requested dates (a week's dates are computed, not asked for)."""
         lines = [self.question]
-        lines.append(f"Response language: {self.language}. Keep all explanations in this language.")
+        # State it, do not command it: Azure's prompt shield reads an order added to the user's
+        # own message as a jailbreak attempt. The rule that goes with it is in the instructions.
+        lines.append(f"Response language: {self.language}")
         settled = []
         if self.period:
             assumed = " (ASSUMED: the user gave no period; say in one short sentence that you used this one)" if "period" in self.assumed else ""
