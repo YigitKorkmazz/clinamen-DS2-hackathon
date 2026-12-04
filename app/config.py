@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     # Data access. The hackathon guide sends the token as-is ("Authorization: <token>");
     # set AUTH_SCHEME=Bearer only if an endpoint turns out to need it.
     auth_scheme: str = ""
-    page_size: int = 200
+    page_size: int = 1000  # the Connector refuses more than 1000 (HTTP 500); larger values are cut
     max_pages: int = 25
     request_timeout_seconds: float = 30.0
     cache_dir: Path = ROOT / ".cache" / "ds2"

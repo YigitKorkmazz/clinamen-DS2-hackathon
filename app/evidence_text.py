@@ -41,6 +41,9 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_hourly": "Traffic - vehicles per hour",
         "chart_traffic_daily": "Traffic - vehicles per day",
         "unit_vehicles": "vehicles",
+        "faulty_removed": '{sensor}: {count} faulty readings were removed before calculating.',
+        "traffic_ends": 'Traffic counts end on {date}; there is no traffic data after that day.',
+        "place_unconfirmed": "Sensor places shown are unconfirmed: they come from the organisers' materials, not from the data.",
     },
     "sl": {
         "no_readings": "{sensor}: v tem obdobju ni meritev za {pollutant}.",
@@ -57,6 +60,9 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_hourly": "Promet – vozila na uro",
         "chart_traffic_daily": "Promet – vozila na dan",
         "unit_vehicles": "vozila",
+        "faulty_removed": '{sensor}: pred izračunom odstranjene napačne meritve: {count}.',
+        "traffic_ends": 'Podatki o prometu se končajo {date}; po tem dnevu jih ni.',
+        "place_unconfirmed": 'Prikazane lokacije senzorjev niso potrjene: izvirajo iz gradiv organizatorjev, ne iz podatkov.',
     },
     "hu": {
         "no_readings": "{sensor}: ebben az időszakban nincsenek mérési adatok ({pollutant}).",
@@ -73,6 +79,9 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_hourly": "Forgalom – járművek óránként",
         "chart_traffic_daily": "Forgalom – járművek naponta",
         "unit_vehicles": "jármű",
+        "faulty_removed": '{sensor}: a számítás előtt eltávolított hibás mérések száma: {count}.',
+        "traffic_ends": 'A forgalmi adatok utolsó napja: {date}; ez után nincs forgalmi adat.',
+        "place_unconfirmed": 'A szenzorok megadott helye nincs megerősítve: a szervezők anyagaiból származik, nem az adatokból.',
     },
     "de": {
         "no_readings": "{sensor} hat in diesem Zeitraum keine Messwerte für {pollutant}.",
@@ -89,6 +98,9 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_hourly": "Verkehr – Fahrzeuge pro Stunde",
         "chart_traffic_daily": "Verkehr – Fahrzeuge pro Tag",
         "unit_vehicles": "Fahrzeuge",
+        "faulty_removed": '{sensor}: Vor der Berechnung wurden fehlerhafte Messwerte entfernt: {count}.',
+        "traffic_ends": 'Die Verkehrszählungen enden am {date}; danach gibt es keine Verkehrsdaten.',
+        "place_unconfirmed": 'Die angezeigten Sensorstandorte sind unbestätigt: Sie stammen aus Unterlagen der Veranstalter, nicht aus den Daten.',
     },
     "it": {
         "no_readings": "{sensor}: nessuna misurazione di {pollutant} in questo periodo.",
@@ -105,6 +117,9 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_hourly": "Traffico – veicoli all'ora",
         "chart_traffic_daily": "Traffico – veicoli al giorno",
         "unit_vehicles": "veicoli",
+        "faulty_removed": '{sensor}: misurazioni errate rimosse prima del calcolo: {count}.',
+        "traffic_ends": 'I conteggi del traffico terminano il {date}; dopo quel giorno non ci sono dati sul traffico.',
+        "place_unconfirmed": 'Le posizioni dei sensori indicate non sono confermate: provengono dai materiali degli organizzatori, non dai dati.',
     },
     "fr": {
         "no_readings": "{sensor} : aucune mesure de {pollutant} sur cette période.",
@@ -121,6 +136,9 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_hourly": "Trafic – véhicules par heure",
         "chart_traffic_daily": "Trafic – véhicules par jour",
         "unit_vehicles": "véhicules",
+        "faulty_removed": '{sensor} : mesures erronées retirées avant le calcul : {count}.',
+        "traffic_ends": "Les comptages de trafic s'arrêtent le {date} ; il n'y a pas de données de trafic après ce jour.",
+        "place_unconfirmed": 'Les emplacements de capteurs indiqués ne sont pas confirmés : ils proviennent des documents des organisateurs, pas des données.',
     },
     "tr": {
         "no_readings": "{sensor}: bu dönemde {pollutant} ölçümü yok.",
@@ -137,6 +155,9 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_hourly": "Trafik – saatlik araç sayısı",
         "chart_traffic_daily": "Trafik – günlük araç sayısı",
         "unit_vehicles": "araç",
+        "faulty_removed": '{sensor}: hesaplamadan önce çıkarılan hatalı ölçüm sayısı: {count}.',
+        "traffic_ends": 'Trafik sayımları {date} tarihinde bitiyor; bu günden sonra trafik verisi yok.',
+        "place_unconfirmed": 'Gösterilen sensör konumları doğrulanmamıştır: verilerden değil, düzenleyicilerin materyallerinden alınmıştır.',
     },
     "el": {
         "no_readings": "{sensor}: δεν υπάρχουν μετρήσεις {pollutant} σε αυτή την περίοδο.",
@@ -153,6 +174,9 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_hourly": "Κυκλοφορία – οχήματα ανά ώρα",
         "chart_traffic_daily": "Κυκλοφορία – οχήματα ανά ημέρα",
         "unit_vehicles": "οχήματα",
+        "faulty_removed": '{sensor}: λανθασμένες μετρήσεις που αφαιρέθηκαν πριν από τον υπολογισμό: {count}.',
+        "traffic_ends": 'Οι καταμετρήσεις κυκλοφορίας τελειώνουν στις {date}· μετά από αυτή την ημέρα δεν υπάρχουν δεδομένα κυκλοφορίας.',
+        "place_unconfirmed": 'Οι θέσεις των αισθητήρων που εμφανίζονται δεν είναι επιβεβαιωμένες: προέρχονται από υλικό των διοργανωτών, όχι από τα δεδομένα.',
     },
     "ro": {
         "no_readings": "{sensor}: nu există măsurători de {pollutant} în această perioadă.",
@@ -169,6 +193,9 @@ WARNINGS: dict[str, dict[str, str]] = {
         "chart_traffic_hourly": "Trafic – vehicule pe oră",
         "chart_traffic_daily": "Trafic – vehicule pe zi",
         "unit_vehicles": "vehicule",
+        "faulty_removed": '{sensor}: măsurători eronate eliminate înainte de calcul: {count}.',
+        "traffic_ends": 'Numărătorile de trafic se opresc la {date}; după această zi nu există date de trafic.',
+        "place_unconfirmed": 'Amplasamentele senzorilor afișate nu sunt confirmate: provin din materialele organizatorilor, nu din date.',
     },
 }
 
@@ -297,6 +324,9 @@ FOLLOW_UPS: dict[str, dict[str, Any]] = {
         "label_check_pm10": "Check daily limit exceedances",
         "label_check_pm25": "Check the 2030 daily limit",
         "label_check_o3": "Check the 8-hour target",
+        "traffic_week": 'Was traffic related to {pollutant} across all sensors {period}?',
+        "traffic_week_sensor": 'Was traffic related to {pollutant} at sensor {sensor} {period}?',
+        "label_traffic_week": 'Check traffic in the latest week with counts',
     },
     "sl": {
         "period_latest": "v zadnjem tednu s podatki",
@@ -319,6 +349,9 @@ FOLLOW_UPS: dict[str, dict[str, Any]] = {
         "label_check_pm10": "Preveri preseganja dnevne mejne vrednosti",
         "label_check_pm25": "Preveri dnevno mejno vrednost od leta 2030",
         "label_check_o3": "Preveri 8-urno ciljno vrednost",
+        "traffic_week": 'Je bil promet povezan s {pollutant} na vseh senzorjih {period}?',
+        "traffic_week_sensor": 'Je bil promet povezan s {pollutant} na senzorju {sensor} {period}?',
+        "label_traffic_week": 'Preveri promet v zadnjem tednu s štetjem',
     },
     "hu": {
         "period_latest": "a legutóbbi, adatokat tartalmazó héten",
@@ -341,6 +374,9 @@ FOLLOW_UPS: dict[str, dict[str, Any]] = {
         "label_check_pm10": "Napi határérték-túllépések ellenőrzése",
         "label_check_pm25": "A 2030-as napi határérték ellenőrzése",
         "label_check_o3": "A 8 órás célérték ellenőrzése",
+        "traffic_week": 'Összefüggött-e a forgalom a {pollutant}-értékekkel az összes szenzornál {period}?',
+        "traffic_week_sensor": 'Összefüggött-e a forgalom a {pollutant}-értékekkel a következő szenzornál: {sensor}, {period}?',
+        "label_traffic_week": 'Forgalom ellenőrzése az utolsó forgalmi adatos héten',
     },
     "de": {
         "period_latest": "in der letzten Woche mit Daten",
@@ -363,6 +399,9 @@ FOLLOW_UPS: dict[str, dict[str, Any]] = {
         "label_check_pm10": "Überschreitungen des Tagesgrenzwerts prüfen",
         "label_check_pm25": "Tagesgrenzwert ab 2030 prüfen",
         "label_check_o3": "8-Stunden-Zielwert prüfen",
+        "traffic_week": 'Hing der Verkehr mit {pollutant} an allen Sensoren zusammen {period}?',
+        "traffic_week_sensor": 'Hing der Verkehr mit {pollutant} am Sensor {sensor} zusammen {period}?',
+        "label_traffic_week": 'Verkehr in der letzten Woche mit Zählungen prüfen',
     },
     "it": {
         "period_latest": "nell'ultima settimana con dati",
@@ -385,6 +424,9 @@ FOLLOW_UPS: dict[str, dict[str, Any]] = {
         "label_check_pm10": "Verifica i superamenti del limite giornaliero",
         "label_check_pm25": "Verifica il limite giornaliero del 2030",
         "label_check_o3": "Verifica il valore obiettivo su 8 ore",
+        "traffic_week": 'Il traffico era collegato al {pollutant} in tutti i sensori {period}?',
+        "traffic_week_sensor": 'Il traffico era collegato al {pollutant} al sensore {sensor} {period}?',
+        "label_traffic_week": "Controlla il traffico nell'ultima settimana con conteggi",
     },
     "fr": {
         "period_latest": "sur la dernière semaine avec des données",
@@ -407,6 +449,9 @@ FOLLOW_UPS: dict[str, dict[str, Any]] = {
         "label_check_pm10": "Vérifier les dépassements de la limite journalière",
         "label_check_pm25": "Vérifier la limite journalière de 2030",
         "label_check_o3": "Vérifier la valeur cible sur 8 heures",
+        "traffic_week": 'Le trafic était-il lié au {pollutant} sur tous les capteurs {period} ?',
+        "traffic_week_sensor": 'Le trafic était-il lié au {pollutant} au capteur {sensor} {period} ?',
+        "label_traffic_week": 'Vérifier le trafic de la dernière semaine comptée',
     },
     "tr": {
         "period_latest": "verisi olan en son haftada",
@@ -429,6 +474,9 @@ FOLLOW_UPS: dict[str, dict[str, Any]] = {
         "label_check_pm10": "Günlük sınır aşımlarını kontrol et",
         "label_check_pm25": "2030 günlük sınırını kontrol et",
         "label_check_o3": "8 saatlik hedef değeri kontrol et",
+        "traffic_week": '{period} tüm sensörlerde trafik {pollutant} ile ilişkili miydi?',
+        "traffic_week_sensor": '{period} {sensor} sensöründe trafik {pollutant} ile ilişkili miydi?',
+        "label_traffic_week": 'Sayım olan son haftada trafiği kontrol et',
     },
     "el": {
         "period_latest": "κατά την πιο πρόσφατη εβδομάδα με δεδομένα",
@@ -451,6 +499,9 @@ FOLLOW_UPS: dict[str, dict[str, Any]] = {
         "label_check_pm10": "Έλεγχος υπερβάσεων του ημερήσιου ορίου",
         "label_check_pm25": "Έλεγχος του ημερήσιου ορίου του 2030",
         "label_check_o3": "Έλεγχος της 8ωρης τιμής-στόχου",
+        "traffic_week": 'Σχετιζόταν η κυκλοφορία με το {pollutant} σε όλους τους αισθητήρες {period};',
+        "traffic_week_sensor": 'Σχετιζόταν η κυκλοφορία με το {pollutant} στον αισθητήρα {sensor} {period};',
+        "label_traffic_week": 'Έλεγχος κυκλοφορίας της τελευταίας εβδομάδας με καταμετρήσεις',
     },
     "ro": {
         "period_latest": "în cea mai recentă săptămână cu date",
@@ -473,6 +524,9 @@ FOLLOW_UPS: dict[str, dict[str, Any]] = {
         "label_check_pm10": "Verifică depășirile limitei zilnice",
         "label_check_pm25": "Verifică limita zilnică din 2030",
         "label_check_o3": "Verifică valoarea-țintă pe 8 ore",
+        "traffic_week": 'A avut traficul legătură cu {pollutant} la toți senzorii {period}?',
+        "traffic_week_sensor": 'A avut traficul legătură cu {pollutant} la senzorul {sensor} {period}?',
+        "label_traffic_week": 'Verifică traficul din ultima săptămână cu numărători',
     },
 }
 
@@ -639,6 +693,16 @@ CHECK_NOTES: dict[str, dict[str, str]] = {
         "tr": "Trafik, kontrolün göstermediği bir neden olarak sunulmuştu: “{detail}”.",
         "el": "Αποδόθηκε αιτία στην κυκλοφορία χωρίς να το δείχνει ο έλεγχος: «{detail}».",
         "ro": "Traficul era prezentat drept cauză, deși verificarea nu arată asta: „{detail}”.",
+    },
+    "traffic_ends": {
+        "sl": "Ni bilo povedano, do katerega dne segajo podatki o prometu: {detail}.",
+        "hu": "Nem jelezte, meddig tartanak a forgalmi adatok: {detail}.",
+        "de": "Es fehlte, bis wann die Verkehrsdaten reichen: {detail}.",
+        "it": "Non era indicato fino a quando arrivano i dati sul traffico: {detail}.",
+        "fr": "Il manquait la date de fin des données de trafic : {detail}.",
+        "tr": "Trafik verilerinin hangi tarihte bittiği belirtilmemişti: {detail}.",
+        "el": "Δεν αναφέρθηκε μέχρι πότε φτάνουν τα δεδομένα κυκλοφορίας: {detail}.",
+        "ro": "Nu s-a spus până când există date de trafic: {detail}.",
     },
     "pm25_2030": {
         "sl": "Manjkalo je, da dnevna mejna vrednost 25 za PM2.5 velja šele od leta 2030.",

@@ -1,25 +1,35 @@
-"""Turns raw dataset records into sensors and measurements.
+"""Turns raw dataset records into sensors, measurements, traffic counts and places.
 
-Field names of the real datasets are only known on the day. The candidate
-lists below cover the guide's example and common variants; after profiling the
-real endpoints, adjust the candidates (or the record shapes) here and nowhere else.
+The candidate field names below cover the live Murska Sobota datasets, the sample data and the
+guide's example. Record shapes are adjusted here and nowhere else.
+
+The live Catalogue has no air-sensor list and no traffic-counter list. Without an air_sensors
+dataset the sensor list is derived from the measurements themselves; the few sensor places known
+from the organisers' materials are in knowledge/sensor_context.json, marked as unconfirmed.
 """
 
+import json
+import re
 import threading
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from statistics import median
 from typing import Any
 
+from app import quality
 from app.config import Settings
-from app.connector import ConnectorClient, FetchResult
-from app.geo import Shape, parse_shape
+from app.connector import ConnectorClient, DataSourceError, FetchResult
+from app.datasets import DatasetNotConfigured, is_configured
+from app.geo import Shape, area_km2, parse_shape
 from app.provenance import SourceRecord
 from app.timeutil import cet_date, day_end, day_start
 
 MAX_DAY_CHUNKS = 31  # longest window read day by day
+DISCOVERY_DAYS = 30  # the derived sensor list: every sensor that reported in the last 30 days of data
+SENSOR_LIST_TTL = 1800
 POLLUTANTS = ("pm10", "pm25", "no2", "o3", "pm1")
 
 SENSOR_ID_KEYS = ("entity_id", "sensor_id", "id", "entityId", "sensorId")
@@ -96,6 +106,10 @@ class Sensor:
     lat: float | None
     lon: float | None
     pollutants: list[str] = field(default_factory=list)  # empty = unknown
+    # Only for sensors derived from the measurements:
+    place_status: str | None = None  # "unconfirmed": the area comes from the context table, not the data
+    last_reading: datetime | None = None
+    interval_minutes: int | None = None  # typical time between two readings
 
     def public(self) -> dict[str, Any]:
         return {
@@ -105,6 +119,9 @@ class Sensor:
             "lat": self.lat,
             "lon": self.lon,
             "pollutants": self.pollutants or "unknown",
+            **({"area_status": self.place_status} if self.place_status else {}),
+            **({"last_reading": cet_date(self.last_reading).isoformat()} if self.last_reading else {}),
+            **({"minutes_between_readings": self.interval_minutes} if self.interval_minutes else {}),
         }
 
 
@@ -112,7 +129,8 @@ class Sensor:
 class Measurement:
     time: datetime
     sensor_id: str
-    values: dict[str, float | None]
+    values: dict[str, float | None]  # faulty values are None (see quality.py)
+    flags: tuple[str, ...] = ()
 
 
 def normalize_sensor(raw: dict[str, Any]) -> Sensor | None:
@@ -210,8 +228,61 @@ def normalize_measurement(raw: dict[str, Any]) -> Measurement | None:
     sid = first(raw, MEASUREMENT_SENSOR_KEYS)
     if t is None or sid is None:
         return None
-    values = {p: to_float(first(raw, aliases)) for p, aliases in POLLUTANT_ALIASES.items()}
-    return Measurement(time=t, sensor_id=str(sid), values=values)
+    values, flags = quality.clean({p: to_float(first(raw, aliases)) for p, aliases in POLLUTANT_ALIASES.items()})
+    return Measurement(time=t, sensor_id=str(sid), values=values, flags=flags)
+
+
+def measured_in(raw: dict[str, Any]) -> list[str]:
+    """Pollutants a raw record has a field value for (faulty ones count: the sensor measures them)."""
+    return [p for p, aliases in POLLUTANT_ALIASES.items() if to_float(first(raw, aliases)) is not None]
+
+
+@dataclass
+class Settlement:
+    id: str
+    name: str
+
+
+@dataclass
+class Street:
+    id: str
+    name: str
+    settlement: str
+
+
+@dataclass
+class BikeStation:
+    id: str
+    municipality: str
+    place: str
+    slots: int | None
+
+
+def tidy(text: Any) -> str:
+    return re.sub(r"\s+", " ", str(text)).strip()
+
+
+def normalize_settlement(raw: dict[str, Any]) -> Settlement | None:
+    sid, name = first(raw, ("id", "entity_id")), first(raw, ("naziv", "name"))
+    return None if sid is None or name is None else Settlement(str(sid), tidy(name))
+
+
+def normalize_street(raw: dict[str, Any]) -> Street | None:
+    sid, name, home = first(raw, ("id", "entity_id")), first(raw, ("naziv", "name")), first(raw, ("naselje", "settlement"))
+    return None if name is None else Street(str(sid), tidy(name), tidy(home or "unknown"))
+
+
+def normalize_bike_station(raw: dict[str, Any]) -> BikeStation | None:
+    """Names read "Municipality - place". The data spells some municipalities in two cases."""
+    sid, name = first(raw, ("id", "entity_id")), first(raw, ("name", "naziv"))
+    if name is None:
+        return None
+    municipality, dash, place = tidy(name).partition(" - ")
+    if not dash:
+        municipality, place = "unknown", municipality
+    slots = to_float(first(raw, ("totalSlotNumber", "slots", "capacity")))
+    municipality = " ".join(w[:1].upper() + w[1:].lower() for w in municipality.split())
+    return BikeStation(str(sid), municipality, place, None if slots is None else int(slots))
 
 
 class AirQualityRepository:
@@ -219,19 +290,90 @@ class AirQualityRepository:
         self.client = client
         self.settings = settings
         self._sensors: tuple[list[Sensor], SourceRecord] | None = None
+        self._sensors_at = 0.0
         self._counters: tuple[list[TrafficCounter], SourceRecord] | None = None
         self._districts: tuple[list[District], SourceRecord] | None = None
-        # first/latest timestamp of the measurements: asked by every request, changes slowly
-        self._range: tuple[float, tuple[datetime | None, datetime | None, SourceRecord | None]] | None = None
+        self._lists: dict[str, tuple[list[Any], SourceRecord]] = {}
+        # first/latest timestamp per time series: asked by every request, changes slowly
+        self._ranges: dict[str, tuple[float, tuple[datetime | None, datetime | None, SourceRecord | None]]] = {}
         self._lock = threading.Lock()
+        self._sensor_lock = threading.Lock()
+
+    def has(self, key: str) -> bool:
+        return is_configured(key, self.settings)
+
+    @property
+    def sensors_are_derived(self) -> bool:
+        return not self.has("air_sensors")
 
     def sensors(self) -> tuple[list[Sensor], SourceRecord]:
-        """Sensor metadata is small and rarely changes: load once per process."""
-        if self._sensors is None:
-            result = self.client.fetch("air_sensors")
-            sensors = [s for s in (normalize_sensor(r) for r in result.items) if s]
-            self._sensors = (sensors, result.source)
-        return self._sensors
+        """The air sensors: from the sensor dataset where there is one (small and stable, so loaded once),
+        otherwise derived from the measurements and refreshed from time to time."""
+        with self._sensor_lock:
+            stale = self.sensors_are_derived and time.monotonic() - self._sensors_at > SENSOR_LIST_TTL
+            if self._sensors is None or stale:
+                if self.sensors_are_derived:
+                    self._sensors = self._derive_sensors()
+                else:
+                    result = self.client.fetch("air_sensors")
+                    self._sensors = ([s for s in (normalize_sensor(r) for r in result.items) if s], result.source)
+                self._sensors_at = time.monotonic()
+            return self._sensors
+
+    def sensor_context(self) -> dict[str, Any]:
+        try:
+            return json.loads((self.settings.knowledge_dir / "sensor_context.json").read_text())
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _derive_sensors(self) -> tuple[list[Sensor], SourceRecord]:
+        """Every sensor that reported in the last DISCOVERY_DAYS days of data, plus the known ids that
+        did not (looked up one by one, so a sensor that stopped reporting is still listed)."""
+        latest, range_source = self.latest_time()
+        if latest is None:
+            return [], range_source
+        start = day_start(cet_date(latest) - timedelta(days=DISCOVERY_DAYS - 1))
+        result = self.client.fetch("air_measurements", {"fromTime": iso(start), "toTime": iso(latest)})
+        context = self.sensor_context()
+        readings: dict[str, list[datetime]] = {}
+        measures: dict[str, set[str]] = {}
+        for raw in result.items:
+            m = normalize_measurement(raw)
+            if m:
+                readings.setdefault(m.sensor_id, []).append(m.time)
+                measures.setdefault(m.sensor_id, set()).update(measured_in(raw))
+        hours = {sid: len({t.replace(minute=0, second=0, microsecond=0) for t in times}) for sid, times in readings.items()}
+        sensors = []
+        for sid, times in readings.items():
+            ordered = sorted(times)
+            gaps = [(b - a).total_seconds() / 60 for a, b in zip(ordered, ordered[1:])]
+            sensors.append(self._derived(sid, measures[sid], ordered[-1], round(median(gaps)) if gaps else None, context))
+        # most hours of data first, then the sensors that measure most, so short option lists are useful
+        sensors.sort(key=lambda s: (-hours[s.id], -len(s.pollutants), s.id))
+        for sid in (str(i) for i in context.get("known_sensor_ids", [])):
+            if sid not in readings and (silent := self._last_record(sid)):
+                m, raw = silent
+                sensors.append(self._derived(sid, set(measured_in(raw)), m.time, None, context))
+        return sensors, result.source
+
+    @staticmethod
+    def _derived(sid: str, measures: set[str], last: datetime, interval: int | None, context: dict) -> Sensor:
+        place = context.get("sensors", {}).get(sid, {}).get("place")
+        return Sensor(id=sid, name=f"Sensor {sid}", area=place, lat=None, lon=None,
+                      pollutants=[p for p in POLLUTANTS if p in measures],
+                      place_status="unconfirmed" if place else None, last_reading=last, interval_minutes=interval)
+
+    def _last_record(self, sensor_id: str) -> tuple[Measurement, dict[str, Any]] | None:
+        try:
+            result = self.client.fetch("air_measurements", {"entityId": sensor_id, "order": "desc"},
+                                       all_pages=False, page_size=1)
+        except DataSourceError:
+            return None
+        for raw in result.items:
+            m = normalize_measurement(raw)
+            if m and m.sensor_id == sensor_id:  # an endpoint that ignores entityId returns someone else
+                return m, raw
+        return None
 
     def traffic_counters(self) -> tuple[list[TrafficCounter], SourceRecord]:
         """Counter locations rarely change: load once per process."""
@@ -241,10 +383,47 @@ class AirQualityRepository:
         return self._counters
 
     def districts(self) -> tuple[list[District], SourceRecord]:
+        """District names, with outlines from the record itself or from the outline dataset."""
         if self._districts is None:
             result = self.client.fetch("city_districts")
-            self._districts = ([d for d in (normalize_district(r) for r in result.items) if d], result.source)
+            districts = [d for d in (normalize_district(r) for r in result.items) if d]
+            complete = True
+            for d in districts:
+                if d.shape is None and self.has("geo"):
+                    d.shape = self.outline(d.id)
+                    complete &= d.shape is not None
+            if not complete:  # try the missing outlines again next time
+                return districts, result.source
+            self._districts = (districts, result.source)
         return self._districts
+
+    def outline(self, area_id: str) -> Shape | None:
+        """The outline of one district or settlement; None when it cannot be read."""
+        try:
+            body, _ = self.client.fetch_object("geo", {"id": area_id})
+        except (DataSourceError, DatasetNotConfigured):
+            return None
+        return parse_shape(body)
+
+    def area_km2(self, area_id: str) -> float | None:
+        shape = self.outline(area_id) if self.has("geo") else None
+        return round(area_km2(shape), 2) if shape else None
+
+    def _list(self, key: str, normalize) -> tuple[list[Any], SourceRecord]:
+        """The small reference datasets: loaded once per process."""
+        if key not in self._lists:
+            result = self.client.fetch(key)
+            self._lists[key] = ([x for x in (normalize(r) for r in result.items) if x], result.source)
+        return self._lists[key]
+
+    def settlements(self) -> tuple[list[Settlement], SourceRecord]:
+        return self._list("settlements", normalize_settlement)
+
+    def streets(self) -> tuple[list[Street], SourceRecord]:
+        return self._list("streets", normalize_street)
+
+    def bike_stations(self) -> tuple[list[BikeStation], SourceRecord]:
+        return self._list("bike_stations", normalize_bike_station)
 
     def traffic_counts(
         self, start: datetime, end: datetime, counter_ids: set[str] | None = None
@@ -268,10 +447,12 @@ class AirQualityRepository:
         params: dict[str, Any] = {}
         if self.settings.measurements_time_filter:
             params = {"fromTime": iso(start), "toTime": iso(end)}
+        if sensor_ids and len(sensor_ids) == 1 and self.sensors_are_derived:
+            params["entityId"] = next(iter(sensor_ids))  # supported by the live endpoint: far fewer pages
         result = self.client.fetch("air_measurements", params)
         if result.source.truncated and self.settings.measurements_time_filter and end - start > timedelta(days=1):
             # The page budget ran out inside the window: read it one day at a time, each day with its own budget.
-            result = self._fetch_by_day(start, end) or result
+            result = self._fetch_by_day(start, end, params.get("entityId")) or result
         rows = []
         for raw in result.items:
             m = normalize_measurement(raw)
@@ -281,7 +462,7 @@ class AirQualityRepository:
                 rows.append(m)
         return rows, result.source
 
-    def _fetch_by_day(self, start: datetime, end: datetime):
+    def _fetch_by_day(self, start: datetime, end: datetime, entity_id: str | None = None):
         """Merge one fetch per CET day. Returns None when the endpoint does not honour fromTime/toTime
         (then day-by-day reads would only repeat the same rows) or the window is too long to chunk."""
         chunks: list[tuple[datetime, datetime]] = []
@@ -294,7 +475,8 @@ class AirQualityRepository:
             return None
 
         def one(chunk):
-            return self.client.fetch("air_measurements", {"fromTime": iso(chunk[0]), "toTime": iso(chunk[1])})
+            return self.client.fetch("air_measurements", {"fromTime": iso(chunk[0]), "toTime": iso(chunk[1]),
+                                                          "entityId": entity_id})
 
         first = one(chunks[0])
         probe = [m for m in (normalize_measurement(r) for r in first.items) if m]
@@ -315,28 +497,33 @@ class AirQualityRepository:
         })
         return FetchResult(items=[row for r in results for row in r.items], source=source)
 
-    def time_range(self) -> tuple[datetime | None, datetime | None, SourceRecord | None]:
+    def time_range(self, key: str = "air_measurements") -> tuple[datetime | None, datetime | None, SourceRecord | None]:
         """Cached for SCOPE_TTL_SECONDS: every request needs it, and it costs up to two HTTP calls."""
         with self._lock:
-            cached = self._range
+            cached = self._ranges.get(key)
         if cached and time.monotonic() - cached[0] < self.settings.scope_ttl_seconds:
             return cached[1]
-        value = self._load_time_range()
+        value = self._load_time_range(key)
         with self._lock:
-            self._range = (time.monotonic(), value)
+            self._ranges[key] = (time.monotonic(), value)
         return value
 
-    def _load_time_range(self) -> tuple[datetime | None, datetime | None, SourceRecord | None]:
-        """First and newest measurement timestamps. The data may be historical, so
+    def traffic_range(self) -> tuple[datetime | None, datetime | None, SourceRecord | None]:
+        """The traffic counts can stop long before the air measurements do."""
+        return self.time_range("traffic_counts")
+
+    def _load_time_range(self, key: str) -> tuple[datetime | None, datetime | None, SourceRecord | None]:
+        """First and newest timestamps of a time series. The data may be historical, so
         'latest' means latest in the dataset, not now. Reads the first and last
         record (cheap: pageSize=1), assuming the endpoint is ordered by time."""
-        head = self.client.fetch("air_measurements", all_pages=False, page_size=1)
-        records = [m for m in (normalize_measurement(r) for r in head.items) if m]
+        normalize = normalize_count if key == "traffic_counts" else normalize_measurement
+        head = self.client.fetch(key, all_pages=False, page_size=1)
+        records = [m for m in (normalize(r) for r in head.items) if m]
         total = head.source.total_available
         source = head.source
         if total and total > 1:
-            tail = self.client.fetch("air_measurements", all_pages=False, page_size=1, start_page=total)
-            records += [m for m in (normalize_measurement(r) for r in tail.items) if m]
+            tail = self.client.fetch(key, all_pages=False, page_size=1, start_page=total)
+            records += [m for m in (normalize(r) for r in tail.items) if m]
             source = tail.source
         # A deliberate one-record probe, not a partial read.
         source = source.model_copy(update={"truncated": False, "params": {"probe": "first/latest timestamp"}})
@@ -349,9 +536,12 @@ class AirQualityRepository:
         _, latest, source = self.time_range()
         return latest, source
 
-    def default_window(self) -> tuple[datetime, datetime, SourceRecord | None]:
-        """The last N calendar days up to the newest reading (inclusive of its hour)."""
-        latest, source = self.latest_time()
+    def default_window(self, key: str = "air_measurements") -> tuple[datetime, datetime, SourceRecord | None]:
+        """The last N calendar days up to the newest record (inclusive of its hour)."""
+        if key == "air_measurements":
+            latest, source = self.latest_time()
+        else:
+            _, latest, source = self.time_range(key)
         latest = as_utc(latest or datetime.now(UTC))
         end = latest.replace(minute=59, second=59, microsecond=0)
         first_day = cet_date(latest) - timedelta(days=self.settings.default_window_days - 1)

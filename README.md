@@ -4,7 +4,7 @@ An assistant built for the DS2 Hackathon that turns air quality data from **Murs
 
 Users ask questions in plain language. The agent selects a Python tool, the tool retrieves and analyses the data, and the app displays an explanation with charts. Sensors, periods, sources, and data quality warnings appear below each answer.
 
-**Local development uses synthetic sample data.** The data is included in this repository; no separate download or database setup is required. Real DS2 data requires Connector endpoints and a token for each dataset.
+**Local development uses synthetic sample data.** The data is included in this repository; no separate download or database setup is required. Real DS2 data is read at runtime through the Connector APIs and needs an endpoint and a token for each dataset (see [Switch to real DS2 data](#switch-to-real-ds2-data)).
 
 ## Quick start
 
@@ -92,7 +92,12 @@ Shared backend validation → localized clarification buttons if needed
 Pydantic AI — one agent
     ├─ find_sensors
     ├─ summarize_air_quality
-    └─ compare_sensors
+    ├─ compare_sensors
+    ├─ compare_districts
+    ├─ check_traffic
+    ├─ check_data_quality
+    ├─ summarize_traffic
+    └─ describe_places
            ↓
     Python calculations
            ↓
@@ -118,6 +123,11 @@ Sources, fetch times, cache status, charts, and warnings are recorded by the cod
 | `find_sensors` | Lists sensors, optionally filtered by location or pollutant. |
 | `summarize_air_quality` | Summarizes one sensor's readings, gaps, and limit checks for a pollutant and period. |
 | `compare_sensors` | Ranks sensors by **period average** or **highest hourly reading**, reporting incomplete comparisons. |
+| `compare_districts` | Compares city districts, where sensor positions make that possible; otherwise says so. |
+| `check_traffic` | Checks whether traffic moved with the air readings. It never claims a cause the numbers do not show. |
+| `check_data_quality` | Reports faulty readings, long gaps, and sensors that stopped reporting. |
+| `summarize_traffic` | Vehicle counts: per day, busiest and quietest hours, change from the period before. |
+| `describe_places` | Districts, settlements, streets, and bike-hire stations. |
 
 Supported pollutant codes: `pm10`, `pm25`, `no2`, `o3`, and `pm1`. A supported code does not mean every sensor measures that pollutant.
 
@@ -192,7 +202,7 @@ If the file already exists, edit it directly. Restart the app after changing set
 | `SCOPE_TTL_SECONDS` | `300` | How long the dataset's first/latest timestamp is remembered between questions. |
 | `RATE_LIMIT_PER_MINUTE` | `30` | Questions per client per minute (`429` above it). `0` = unlimited. |
 | `ENABLE_MULTILINGUAL` | `true` | Understand and answer in English, Slovenian, Hungarian, German, Italian, French, Turkish, Greek and Romanian. `false`: English only. |
-| `PAGE_SIZE` | `200` | Requested dataset page size. |
+| `PAGE_SIZE` | `1000` | Requested dataset page size; values above 1000 are cut. |
 | `MAX_PAGES` | `25` | Maximum pages per fetch. |
 | `CACHE_TTL_SECONDS` | `900` | Connector response cache lifetime. |
 | `MEASUREMENTS_TIME_FILTER` | `true` | Sends `fromTime` / `toTime` in measurement requests. |
@@ -208,17 +218,16 @@ To use Anthropic, set `LLM_PROVIDER=anthropic`, `LLM_MODEL` to a model you can a
 
 ## Switch to real DS2 data
 
-The first version analyses only **air quality sensors** and **air quality measurements**. Keys for the other Slovenian datasets are defined and can be inspected by the profiler, but the agent does not yet use them in its analyses.
-
 1. Obtain access details from the DS2 Portal. The route documented in the existing setup notes is: **Local Catalog → Consumer → My Acquired Assets → Data Offer → Request Access → Use Saved Agreement → Transfer → Fetch Data**.
-2. Add each dataset's endpoint and token to `.env`:
+2. Add each dataset's endpoint and token to `.env`. All datasets share one public endpoint; the token selects the dataset.
 
    ```dotenv
    DATA_MODE=connector
-   DS2_AIR_SENSORS_URL=https://YOUR_CONNECTOR/sensors
-   DS2_AIR_SENSORS_TOKEN=YOUR_SENSORS_TOKEN
-   DS2_AIR_MEASUREMENTS_URL=https://YOUR_CONNECTOR/measurements
+   DS2_AIR_MEASUREMENTS_URL=https://YOUR_CONNECTOR/api/public
    DS2_AIR_MEASUREMENTS_TOKEN=YOUR_MEASUREMENTS_TOKEN
+   DS2_TRAFFIC_COUNTS_URL=https://YOUR_CONNECTOR/api/public
+   DS2_TRAFFIC_COUNTS_TOKEN=YOUR_TRAFFIC_TOKEN
+   # and the same pair for CITY_DISTRICTS, SETTLEMENTS, STREETS, BIKE_STATIONS and GEO
    ```
 
    These URLs and tokens are placeholders. Replace them with the actual values from the portal.
@@ -226,15 +235,26 @@ The first version analyses only **air quality sensors** and **air quality measur
 3. Fetch a small page from each dataset to inspect its format:
 
    ```bash
-   uv run python scripts/profile_datasets.py air_sensors air_measurements
+   uv run python scripts/profile_datasets.py
    ```
 
-4. Check fields, sensor identifiers, units, time zones, measurement frequency, and pagination. Adapt the normalization rules in `app/repository.py` if needed. Also verify that the first/last-record approach used to find the latest timestamp matches the endpoint's ordering.
-5. Restart the server and ask a question using real data. Inspect API evidence: `sources[].origin` should be `api` for a fresh Connector retrieval, or `cache` for cached requests.
+4. Restart the server and check [the health probe](http://localhost:8080/api/health?probe=true), then ask a question. Inspect API evidence: `sources[].origin` should be `api` for a fresh Connector retrieval, or `cache` for cached requests.
 
 The profiler writes results to `.cache/profiles/`. In sample mode, the same command profiles synthetic data without calling real endpoints.
 
-Sensor metadata stays in memory for the lifetime of the process. Measurements are requested by date range; sensor filtering happens in Python. Connector mode caches HTTP responses on disk; sample mode disables this disk cache. If an endpoint does not support time filtering, set `MEASUREMENTS_TIME_FILTER=false` and check whether the page limit leaves the results incomplete.
+### What the Murska Sobota offers contain, and what the agent does about it
+
+| Finding in the live data | What the agent does |
+| --- | --- |
+| No air-sensor list: measurements carry only an id. | The sensor list is derived from the last 30 days of measurements. Known ids that stopped reporting are looked up one by one and listed as silent. |
+| No coordinates for sensors, counters or bike stations. | Sensors cannot be mapped or assigned to districts, and the agent says so. A few place names in `knowledge/sensor_context.json` are labelled **unconfirmed** wherever they appear. |
+| Values of 65535, and PM10 and PM2.5 both exactly 0. | Removed before any average or limit check, counted, and reported. PM2.5 above PM10 is kept but flagged. |
+| Traffic counts end on 2 November 2026, long before the air data. | Answers state that date. A traffic check on an assumed week moves to the latest week with counts and says so; dates the user chose are never moved. |
+| No traffic-counter list. | Counters that report in at least 75% of the hours are added together and described as traffic in the town as a whole. |
+| The Connector accepts at most 1000 records per page. | `PAGE_SIZE` is capped at 1000. |
+| Units are not stated in the data. | Pollutants are shown in µg/m³ as assumed; confirm this with the pilot before relying on limit checks. |
+
+Reference datasets are loaded once per process, and the derived sensor list is refreshed every 30 minutes. Connector mode caches HTTP responses on disk; sample mode disables this disk cache. If an endpoint does not support time filtering, set `MEASUREMENTS_TIME_FILTER=false` and check whether the page limit leaves the results incomplete.
 
 ## Tests
 
@@ -316,7 +336,7 @@ The chart in `deploy/chart/msairagent` defines a Flux `HelmRelease` that uses DS
 The Docker image and chart default to **Connector + Azure GPT-5.4**. The `.env` used on your laptop is excluded from the image. Before deployment, supply the following privately using the organizer's deployment-parameter procedure:
 
 - `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, and your `AZURE_OPENAI_DEPLOYMENT` if it is not `gpt-5.4`.
-- `DS2_AIR_SENSORS_URL`, `DS2_AIR_SENSORS_TOKEN`, `DS2_AIR_MEASUREMENTS_URL`, and `DS2_AIR_MEASUREMENTS_TOKEN`.
+- A `_URL` and `_TOKEN` pair for each of `DS2_AIR_MEASUREMENTS`, `DS2_TRAFFIC_COUNTS`, `DS2_CITY_DISTRICTS`, `DS2_SETTLEMENTS`, `DS2_STREETS`, `DS2_BIKE_STATIONS`, and `DS2_GEO`. The chart's `values.yaml` must declare each of them, with empty values.
 - Any confirmed endpoint-specific settings, such as `MEASUREMENTS_TIME_FILTER` or `AUTH_SCHEME`.
 
 The blank entries in the committed chart are placeholders, not working credentials. Keep real values out of the image, chart ZIP, and public issue. Use the exact deployment that passed local tests. Inside a container, `localhost` refers to the container itself; accessing local Ollama requires an address reachable from that environment.
@@ -343,7 +363,10 @@ app/
   tools.py              Python tools called by the agent
   analysis.py           Calculations and code-written facts
   answer_check.py       Checks model answers against tool results
-  repository.py         Raw data normalization and period selection
+  repository.py         Raw data normalization, sensor list and period selection
+  quality.py            Faulty-reading rules and gap figures
+  context_tools.py      Data quality, traffic and place tools
+  tool_args.py          Cleaning of tool arguments
   connector.py          HTTP, pagination, and disk caching
   datasets.py           Dataset keys and access configuration
   provenance.py         Source, chart, and warning models
@@ -351,7 +374,7 @@ app/
   config.py             Defaults and environment settings
   static/               Chat interface
 sample_data/            Synthetic development data
-knowledge/              Air quality references and source notes
+knowledge/              Air quality references, source notes and unconfirmed sensor places
 scripts/                Data generation, profiling, live evaluation, and packaging
 tests/                  Automated tests
 deploy/chart/           DS2 chart for the Marketplace
@@ -361,10 +384,11 @@ deploy/chart/           DS2 chart for the Marketplace
 
 - Sensor comparison supports period averages and the highest hourly readings. Highest daily averages, medians, and other ranking measures require the user to choose a supported alternative.
 - Comparisons calculate results for all matching sensors; explicit date ranges are limited to approximately two months.
-- Traffic, bike stations, and district geometries are not yet part of the analysis flow.
+- Traffic checks show whether readings moved together, never that traffic caused them. With the live data they compare against all counters together, for weeks up to 2 November 2026.
+- Bike-hire data lists station names and slot counts only; it has no availability.
 - Chats are stored in the browser's `localStorage`. Model context lives in server memory; successful responses retain the last six user turns. Restarting the server clears that context.
 - References are stored in `knowledge/air_quality_limits.json`. Current and post-2030 rules are distinguished; WHO values have not yet been added. Source: [European Commission air quality standards](https://environment.ec.europa.eu/topics/air/air-quality/eu-air-quality-standards_en).
-- Real Connector formats and access behaviour must be verified against the actual endpoints.
+- The live behaviour above was built from data fetched from the Connector on 4 December 2026. Offers and tokens can change.
 
 ## Troubleshooting
 

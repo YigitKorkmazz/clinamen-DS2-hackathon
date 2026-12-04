@@ -1,0 +1,12 @@
+{
+  "note": "Context the datasets do not contain. Places are UNCONFIRMED: they come from a screenshot, not from any dataset the agent reads. Add a sensor only when its place has a source.",
+  "source": "Screenshot localcatalog/images/data.png (list 'MOMS Air Quality sensors') in the organisers' public repository ds2-eu/HackathonDS2",
+  "known_sensor_ids": [5408, 5409, 5415, 5416, 5417, 5418, 5419, 5420, 5421, 5422, 5605, 5606, 5607, 5608, 5609, 5610, 5611, 5637],
+  "known_sensor_ids_note": "Ids seen in the measurements on 2026-12-04. Only used to look up sensors that did not report recently; new ids are found in the data.",
+  "sensors": {
+    "5416": {"place": "Markišavci"},
+    "5606": {"place": "Kupšinci"},
+    "5609": {"place": "Bakovci"},
+    "5637": {"place": "Polana"}
+  }
+}

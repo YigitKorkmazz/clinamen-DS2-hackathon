@@ -320,7 +320,8 @@ def period_problem(period: Period, scope: DataScope | None) -> PeriodProblem | N
     return None
 
 
-Intent = Literal["inventory", "compare", "single"]
+Intent = Literal["inventory", "compare", "single", "quality", "traffic", "places"]
+NO_DETAILS = ("inventory", "places")  # answered without a period, pollutant or sensor
 
 
 class Frame(BaseModel):
@@ -391,8 +392,10 @@ class Frame(BaseModel):
         )
 
     def required(self) -> list[str]:
-        if self.intent == "inventory":
+        if self.intent in NO_DETAILS:
             return []
+        if self.intent in ("quality", "traffic"):
+            return ["period"]
         needed = ["period", "pollutant"]
         if self.intent == "single":
             needed.append("sensor")
@@ -504,6 +507,8 @@ def askable(slot: str, frame: Frame, refused: set[str]) -> str | None:
         return f"The user already settled the {SLOT_NAMES[slot]}. Do not ask again; continue with the analysis."
     if frame.intent == "inventory":
         return "Nothing needs clarifying for this request. Answer it (find_sensors lists the sensors)."
+    if frame.intent == "places" and slot not in refused:
+        return "Nothing needs clarifying for this request. Answer it (describe_places lists the places)."
     if frame.left_to_agent(slot):
         return None  # follow-up on an unclear free-text answer, or a request only the agent can read
     if slot not in frame.required() and slot not in refused:
@@ -670,7 +675,8 @@ def resolved_values(frame: Frame, tool_args: list[dict]) -> Frame:
     done.free_text = {}
     for call in tool_args:
         args = call.get("args", {})
-        if call.get("tool") not in ("compare_sensors", "summarize_air_quality", "check_traffic", "compare_districts"):
+        if call.get("tool") not in ("compare_sensors", "summarize_air_quality", "check_traffic", "compare_districts",
+                                    "check_data_quality", "summarize_traffic"):
             continue
         if not done.period:
             if "weeks_before_latest" in args:

@@ -10,3 +10,4 @@ deploy
 dist
 *.tar
 *.zip
+ds2_slovenia_data/

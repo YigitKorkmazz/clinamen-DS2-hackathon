@@ -51,6 +51,10 @@ class SampleTransport(httpx.MockTransport):
                 and (start is None or _parse_time(r["time"]) >= start)
                 and (end is None or _parse_time(r["time"]) <= end)
             ]
+        if "entityId" in q:
+            items = [r for r in items if str(r.get("entity_id")) == q["entityId"]]
+        if q.get("order") == "desc":
+            items = items[::-1]
         page = int(q.get("page", 1))
         size = int(q.get("pageSize", 100))
         chunk = items[(page - 1) * size : page * size]

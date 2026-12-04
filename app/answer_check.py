@@ -503,6 +503,36 @@ def has_negation(text: str, language: str) -> bool:
     return any(n in f for n in NEGATIONS.get(language, ()))
 
 
+# Accent-free month stems of the supported languages, January first.
+MONTH_STEMS = (
+    r"jan|ocak|ianuar|genn|ιανουαρ", r"feb|fev|subat|φεβρουαρ", r"march|marz|marec|marc|mars|mart|μαρτι",
+    r"apr|avr|nisan|απριλ", r"may|mai|maj|mayıs|magg|μαιο", r"jun|juin|giugn|iunie|haziran|ιουν",
+    r"jul|juil|lugli|iulie|temmuz|ιουλ", r"aug|avg|aout|agos|αυγουστ", r"sep|szep|sett|eylul|σεπτεμβρ",
+    r"oct|okt|ott|ekim|οκτωβρ", r"nov|noiem|kasım|νοεμβρ", r"dec|dez|dic|aralık|δεκεμβρ",
+)
+
+
+def _traffic_ends(results: list[Any]) -> set[str]:
+    return {r["traffic_coverage"]["data_ends"] for r in results
+            if isinstance(r, dict) and isinstance(r.get("traffic_coverage"), dict)
+            and r["traffic_coverage"].get("stops_before_air_data")}
+
+
+def mentions_date(answer: str, iso: str) -> bool:
+    """The date in any usual written form: 2026-11-02, 2.11., 11. 2. (Hungarian) or with a month name."""
+    year, month, day = (int(x) for x in iso.split("-"))
+    if iso in _iso_dates(answer):
+        return True
+    if re.search(rf"(?<![\d.,])(?:0?{day}\.\s?0?{month}|0?{month}\.\s?0?{day})(?!\d)", answer):
+        return True
+    for m in DAY_OF_MONTH.finditer(_plain(answer)):
+        found = m.group(0)
+        number = re.search(r"\d{1,2}", found)
+        if number and int(number[0]) == day and re.search(rf"(?<!\w)(?:{MONTH_STEMS[month - 1]})", found, re.IGNORECASE):
+            return True
+    return False
+
+
 def _traffic_verdicts(results: list[Any]) -> set[str]:
     return {r["verdict"]["overall"] for r in results
             if isinstance(r, dict) and isinstance(r.get("verdict"), dict) and "overall" in r["verdict"]}
@@ -576,7 +606,8 @@ def check_answer(
         return SPACED_THOUSANDS.sub(join, value)
 
     # 0. a tool call written as text instead of made
-    if re.search(r'"(name|parameters|arguments)"\s*:', answer) or re.search(r"\b(compare_sensors|summarize_air_quality|find_sensors|check_traffic|compare_districts)\b", answer):
+    if re.search(r'"(name|parameters|arguments)"\s*:', answer) or re.search(r"\b(compare_sensors|summarize_air_quality|find_sensors|check_traffic|compare_districts"
+                                                                           r"|check_data_quality|summarize_traffic|describe_places|ask_user)\b", answer):
         problems.append(Problem("tool_as_text", "You wrote a tool call as text. Call the tool instead, then answer in plain words."))
 
     # 1. numbers must come from the data or the question
@@ -711,6 +742,12 @@ def check_answer(
         problems.append(Problem("exceedance",
             "The facts say the limit in force now was exceeded ("
             + listed + " days/hours). Say how many, and do not call the air quality good.", listed))
+
+    # 3h. traffic data that ends before the air data: the answer must say until when it goes
+    for ends in sorted(_traffic_ends(g.current_results)):
+        if not mentions_date(answer, ends):
+            problems.append(Problem("traffic_ends",
+                f"Traffic counts exist only up to {ends}. Say that in the answer, with that date.", ends))
 
     # 3g. after a partial read no limit result is settled, in either direction
     if unconfirmed := _unconfirmed_limits(g.current_results):

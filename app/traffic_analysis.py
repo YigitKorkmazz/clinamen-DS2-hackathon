@@ -57,7 +57,7 @@ def _daily(series, counts) -> tuple[dict[date, float], dict[date, float]]:
 def analyse(
     sensor_name: str,
     counter_name: str,
-    distance_km: float,
+    distance_km: float | None,
     series: list[tuple[datetime, float | None]],
     counts: list[tuple[datetime, float]],
     pollutant_name: str,
@@ -74,11 +74,13 @@ def analyse(
     out: dict[str, Any] = {
         "sensor_name": sensor_name,
         "traffic_counter": counter_name,
-        "counter_distance_km": round(distance_km, 2),
+        **({} if distance_km is None else {"counter_distance_km": round(distance_km, 2)}),
         "hours_matched": len(pairs),
     }
-    head = (f"{sensor_name} and traffic counter {counter_name} ({out['counter_distance_km']} km apart), "
-            f"{pollutant_name}, {span}: {len(pairs)} hours have both an air reading and a traffic count.")
+    # no distance: the counters are added together, since the data does not say where anything is
+    who = (f"{sensor_name} and traffic counters {counter_name} added together" if distance_km is None
+           else f"{sensor_name} and traffic counter {counter_name} ({out['counter_distance_km']} km apart)")
+    head = f"{who}, {pollutant_name}, {span}: {len(pairs)} hours have both an air reading and a traffic count."
     if len(pairs) < MIN_MATCHED_HOURS:
         out["status"] = "too_few_hours"
         out["facts"] = [head, f"That is too few hours (fewer than {MIN_MATCHED_HOURS}) to say anything about "
@@ -168,7 +170,8 @@ def compact_fact(r: dict[str, Any], unit: str) -> str:
     if r.get("status") != "ok":
         return r["facts"][-1]
     h = r["hourly"]
-    line = (f"{r['sensor_name']} (counter {r['counter_distance_km']} km away): {h['follows_traffic']} follows traffic "
+    where = f" (counter {r['counter_distance_km']} km away)" if "counter_distance_km" in r else ""
+    line = (f"{r['sensor_name']}{where}: {h['follows_traffic']} follows traffic "
             f"(correlation {h['correlation']}; busiest hours {h['busiest_quarter']['average']} {unit}, quietest "
             f"{h['quietest_quarter']['average']} {unit})")
     days = r.get("days") or {}

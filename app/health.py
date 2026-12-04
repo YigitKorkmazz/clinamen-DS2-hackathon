@@ -8,25 +8,40 @@ import os
 
 import httpx
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.connector import DataSourceError
-from app.datasets import DatasetNotConfigured
+from app.datasets import DatasetNotConfigured, endpoint_for, is_configured
 from app.repository import AirQualityRepository
 
 TIMEOUT = 5.0
-AGENT_DATASETS = ("air_sensors", "air_measurements")
-# Needed only for the traffic and district questions: reported, but the agent works without them.
-OPTIONAL_DATASETS = ("traffic_counters", "traffic_counts", "city_districts")
+AGENT_DATASETS = ("air_measurements",)
+# Needed only for traffic and place questions: reported, but the agent works without them.
+OPTIONAL_DATASETS = ("traffic_counts", "city_districts", "settlements", "streets", "bike_stations", "geo")
+# Used when configured; without them the sensor list is derived and traffic counters are added together.
+LISTS_IF_CONFIGURED = ("air_sensors", "traffic_counters")
+OUTLINE_PROBE_ID = "5410"  # a city district; the outline dataset answers only to ?id=
 
 
 def probe_data(repo: AirQualityRepository) -> dict:
     """One-record request to each dataset the agent uses."""
     out = {}
-    for key in AGENT_DATASETS + OPTIONAL_DATASETS:
+    settings = get_settings()
+    listed = tuple(k for k in LISTS_IF_CONFIGURED if is_configured(k, settings))
+    for key in listed + AGENT_DATASETS + OPTIONAL_DATASETS:
         optional = {"optional": True} if key in OPTIONAL_DATASETS else {}
+        if key == "geo" and settings.data_mode == "sample":
+            continue  # the sample districts carry their outlines
+        if key in ("settlements", "streets", "bike_stations") and settings.data_mode == "sample":
+            continue  # no sample data for these
         try:
-            result = repo.client.fetch(key, all_pages=False, page_size=1, use_cache=False)
-            out[key] = {"ok": True, "total_available": result.source.total_available, "origin": result.source.origin, **optional}
+            if key == "geo":
+                endpoint_for(key, settings)
+                body, source = repo.client.fetch_object(key, {"id": OUTLINE_PROBE_ID})
+                if not body:
+                    raise DataSourceError("'geo': the endpoint returned no outline.")
+            else:
+                source = repo.client.fetch(key, all_pages=False, page_size=1, use_cache=False).source
+            out[key] = {"ok": True, "total_available": source.total_available, "origin": source.origin, **optional}
         except (DataSourceError, DatasetNotConfigured) as exc:
             out[key] = {"ok": False, "error": str(exc), **optional}
     return out

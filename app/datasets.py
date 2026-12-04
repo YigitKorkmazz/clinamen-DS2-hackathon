@@ -1,5 +1,9 @@
 """The Slovenian (Murska Sobota) datasets from the hackathon brief.
 
+On the day the hackathon Catalogue offered no air-sensor list and no traffic-counter list: without
+those two URLs the sensor list is derived from the measurements (see repository.py) and traffic is
+read from all counters together.
+
 Each dataset gets its own endpoint URL and its own token from the DS2 Local
 Catalog on the day ("Fetch Data" -> API Access Details). They are configured as
 
@@ -23,7 +27,7 @@ class Dataset:
     key: str
     catalog_id: str  # id as listed in the Global Catalogue (per the brief)
     title: str
-    used_by_agent: bool = False  # air quality, plus traffic and districts for check_traffic / compare_districts
+    used_by_agent: bool = False
 
 
 DATASETS: dict[str, Dataset] = {
@@ -34,10 +38,12 @@ DATASETS: dict[str, Dataset] = {
         Dataset("air_measurements", "moms-air-qualkity-measurements", "Air quality measurements", True),
         Dataset("traffic_counters", "moms-traffic-counters", "Traffic counters", True),
         Dataset("traffic_counts", "moms-traffic-count", "Traffic counts", True),
-        Dataset("settlements", "moms-settlements", "Settlements"),
+        Dataset("settlements", "moms-settlements", "Settlements", True),
         Dataset("city_districts", "moms-city-districts", "City districts", True),
-        Dataset("streets", "moms-streets", "Streets"),
-        Dataset("bike_stations", "bike-hire-docking-stations", "Bike-hire docking stations"),
+        Dataset("streets", "moms-streets", "Streets", True),
+        Dataset("bike_stations", "bike-hire-docking-stations", "Bike-hire docking stations", True),
+        # District and settlement outlines: one GeoJSON shape per request, ?id=<district or settlement id>.
+        Dataset("geo", "moms-get-geo", "District and settlement outlines", True),
     ]
 }
 
@@ -59,6 +65,14 @@ def endpoint_for(key: str, settings: Settings) -> tuple[str, str]:
             f"Dataset '{key}' is not configured: set DS2_{key.upper()}_URL and DS2_{key.upper()}_TOKEN."
         )
     return url, token
+
+
+def is_configured(key: str, settings: Settings) -> bool:
+    try:
+        endpoint_for(key, settings)
+    except DatasetNotConfigured:
+        return False
+    return True
 
 
 def configured_keys(settings: Settings) -> list[str]:

@@ -1,4 +1,4 @@
-"""One Pydantic AI agent with five tools. The model picks tools and explains
+"""One Pydantic AI agent with eight tools. The model picks tools and explains
 results; numbers, sources and timestamps come from the tools (see tools.py),
 and the final answer is checked against the tool results (answer_check.py).
 
@@ -19,6 +19,7 @@ from app.clarify import Clarification, DataScope, Frame, build_clarification
 from app.config import Settings
 from app.evidence_text import check_note
 from app.localization import ui_text
+from app.timeutil import cet_date
 from app.tools import AirQualityTools
 
 INSTRUCTIONS = """\
@@ -33,6 +34,22 @@ How to work:
   traffic?"). It joins the air readings hour by hour with the nearest traffic counter. Pass the sensor
   the user is asking about; omit it to check every sensor.
 - Use compare_districts to compare city districts (neighbourhoods) instead of single sensors.
+- Use check_data_quality when the user asks whether the data or a sensor can be trusted, about gaps, faulty
+  readings or sensors that stopped reporting. Use summarize_traffic for questions about traffic itself. Use
+  describe_places for districts, settlements, streets and bike-hire stations.
+- If the data has no counter locations, check_traffic adds all reporting counters together: say that this is
+  traffic in the town as a whole, not next to the sensor.
+- A result with traffic_coverage.stops_before_air_data: say until which date (data_ends) traffic counts exist.
+  period_moved_to_latest_traffic_week: say that there is no traffic data for the days first asked about and which
+  days you used instead. period_cut_at_traffic_end: say that only part of the period has traffic counts.
+- A check_traffic verdict no_traffic_data_in_period = say there is no traffic data for those days, so it cannot
+  tell, and mention the latest week that has traffic counts.
+- compare_districts status no_sensor_can_be_placed_in_a_district = say the data does not give sensor positions, so
+  districts cannot be compared, and offer to compare sensors. Never place a sensor in a district yourself.
+- An area marked unconfirmed is not from the data: call it unconfirmed whenever you use it.
+- Faulty readings listed in a result were handled by the system. If they matter to the answer, say in one short
+  sentence what was removed or doubtful.
+- Bike-hire stations: the data lists names and number of slots only, never how many bikes are available.
 - A check_traffic result has a `verdict` with an `overall` label. Lead your answer with it, in plain
   words, then add one or two supporting numbers from the facts. traffic_does_not_explain = say that traffic
   does NOT explain the high days (their traffic was ordinary or lower, or no day stood out).
@@ -157,12 +174,18 @@ def data_context(ctx: RunContext[AgentDeps]) -> str:
     except Exception:  # noqa: BLE001 - the tools will report the data problem properly
         return "The sensor list could not be loaded; call find_sensors to see the error."
     lines = [
-        f"- {s.id}: {s.name} (area: {s.area or 'unknown'}; measures: {', '.join(s.pollutants) or 'unknown'})"
+        f"- {s.id}: {s.name} (area: {s.area or 'unknown'}{', ' + s.place_status if s.place_status else ''}; "
+        f"measures: {', '.join(s.pollutants) or 'unknown'}"
+        + (f"; last reading {cet_date(s.last_reading)}" if s.last_reading and ctx.deps.scope and ctx.deps.scope.last
+           and cet_date(s.last_reading) < ctx.deps.scope.last else "") + ")"
         for s in sensors
     ]
     ctx.deps.sensor_context = "\n".join(lines)
     scope = ctx.deps.scope
     coverage = f"\nThe measurements cover {scope.first} to {scope.last}." if scope and scope.first else ""
+    if ctx.deps.tools.repo.sensors_are_derived:
+        coverage += ("\nThis sensor list is derived from the measurements: the data has no sensor names, coordinates "
+                     "or units (µg/m³ is assumed). An area is unconfirmed, from the organisers' materials.")
     return "Available air quality sensors:\n" + ctx.deps.sensor_context + coverage
 
 
@@ -180,6 +203,7 @@ def validate_answer(ctx: RunContext[AgentDeps], output: str | Clarification) -> 
                 f'A detail is missing ({", ".join(missing)}). Do not write the question as text and do not guess: '
                 f'call ask_user with slot "{missing[0]}".'
             )
+    air_free = frame is not None and frame.intent in ("inventory", "places", "traffic", "quality")
     if frame is not None:
         question = frame.prompt(ctx.deps.scope, for_check=True)
     else:
@@ -187,7 +211,7 @@ def validate_answer(ctx: RunContext[AgentDeps], output: str | Clarification) -> 
     evidence = tools.evidence
     problems = check_answer(output, question, ctx.messages, evidence.tool_calls, ctx.deps.sensor_context,
                             wants_comparison=None if frame is None else frame.intent == "compare",
-                            asked_pollutants=None if frame is None else set(frame.pollutants),
+                            asked_pollutants=None if frame is None else set() if air_free else set(frame.pollutants),
                             language=None if frame is None else frame.language)
     if problems:
         shown = [check_note(frame, p) for p in problems]  # the page text; the model gets the instruction
@@ -297,6 +321,56 @@ def compare_districts(
     """
     return _call_tool(ctx, "compare_districts", ctx.deps.tools.compare_districts,
                       pollutant, start_date, end_date, weeks_before_latest, rank_by)
+
+
+@agent.tool
+def check_data_quality(
+    ctx: RunContext[AgentDeps],
+    sensor_ids: list[str] | str | None = None,
+    pollutant: str | None = None,
+    weeks_before_latest: int | str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> dict:
+    """Check the data itself over a period: gaps, faulty or doubtful readings and sensors that stopped reporting.
+
+    Args:
+        sensor_ids: Optional list of sensor ids. Omit to check every sensor.
+        pollutant: Optional pollutant code, to judge completeness for that pollutant only.
+        weeks_before_latest: 0 = the most recent 7 days with data, 1 = the 7 days before that, and so on.
+        start_date: Only when the user gives dates: first day, YYYY-MM-DD.
+        end_date: Only when the user gives dates: last day, YYYY-MM-DD.
+    """
+    return _call_tool(ctx, "check_data_quality", ctx.deps.tools.check_data_quality,
+                      sensor_ids, pollutant, start_date, end_date, weeks_before_latest)
+
+
+@agent.tool
+def summarize_traffic(
+    ctx: RunContext[AgentDeps],
+    weeks_before_latest: int | str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> dict:
+    """Summarize the traffic counts themselves over a period: vehicles per day, busiest hours and days.
+
+    Args:
+        weeks_before_latest: 0 = the most recent 7 days with traffic data, 1 = the 7 days before that.
+        start_date: Only when the user gives dates: first day, YYYY-MM-DD.
+        end_date: Only when the user gives dates: last day, YYYY-MM-DD.
+    """
+    return _call_tool(ctx, "summarize_traffic", ctx.deps.tools.summarize_traffic,
+                      start_date, end_date, weeks_before_latest)
+
+
+@agent.tool
+def describe_places(ctx: RunContext[AgentDeps], place: str | None = None) -> dict:
+    """City districts, settlements, streets and bike-hire stations, and which air sensors have a known place.
+
+    Args:
+        place: Optional name of a district, settlement, street or bike station. Omit for an overview.
+    """
+    return _call_tool(ctx, "describe_places", ctx.deps.tools.describe_places, place)
 
 
 def build_model(settings: Settings, model_name: str | None = None) -> tuple[Model, ModelSettings]:

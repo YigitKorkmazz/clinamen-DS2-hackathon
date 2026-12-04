@@ -7,3 +7,4 @@ __pycache__/
 *.tar
 dist/
 *.zip
+ds2_slovenia_data/
