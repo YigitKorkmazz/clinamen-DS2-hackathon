@@ -116,7 +116,7 @@ The model selects tools. Python calculates averages, maxima, completeness, and l
 
 `answer_check.py` checks numbers, pollutants, dates, and selected interpretations against tool results. If a check fails, the model is asked to rewrite its answer. If retries fail, the app displays the available code-written facts; if no usable facts are available, the API returns an error. These checks do not guarantee that every interpretation error will be caught.
 
-Sources, fetch times, cache status, charts, and warnings are recorded by the code.
+Sources, cache status, charts, and warnings are recorded by the code. Fetch times and origins stay in the API evidence (`sources[].fetched_at`, `sources[].origin`); the page does not show the fetch time.
 
 ## Agent tools
 
@@ -124,13 +124,13 @@ Sources, fetch times, cache status, charts, and warnings are recorded by the cod
 | --- | --- |
 | `find_sensors` | Lists sensors, optionally filtered by location or pollutant. |
 | `summarize_air_quality` | Summarizes one sensor's readings, gaps, and limit checks for a pollutant and period. |
-| `compare_sensors` | Ranks sensors by **period average** or **highest hourly reading**, reporting incomplete comparisons. |
+| `compare_sensors` | Ranks sensors by **period average** or **highest hourly reading**, reporting incomplete comparisons. If no sensor has readings in at least 25% of the hours, it names no leader and reports each sensor's coverage instead. |
 | `compare_districts` | Compares city districts, where sensor positions make that possible; otherwise says so. |
-| `check_traffic` | Checks whether traffic moved with the air readings. It never claims a cause the numbers do not show. |
+| `check_traffic` | Judges two things apart: whether the pollutant rises and falls with traffic hour by hour, and whether traffic was unusual on the most polluted days. The verdict reports both (`hourly_link`, `high_days`) and never claims a cause either way. |
 | `check_data_quality` | Reports faulty readings, long gaps, and sensors that stopped reporting. |
 | `summarize_traffic` | Vehicle counts: per day, busiest and quietest hours, change from the period before. |
 | `describe_places` | Districts, settlements, streets, and bike-hire stations. |
-| `air_overview` | Answers broad questions ("How is the air?", jogging, a briefing) across all sensors for PM10 and PM2.5, and says what it assumed. |
+| `air_overview` | Answers broad questions ("How is the air?", jogging, a briefing) across all sensors for PM10 and PM2.5, and says what it assumed. Sensors with readings in under 25% of the hours are listed apart; if every sensor is that thin, it gives no average and says there are too few readings. |
 | `describe_data` | Answers questions about the datasets: fields, units, source, time range and updates (`knowledge/data_catalogue.json` plus live counts). |
 
 Requests unrelated to the pilot are declined politely without reading any data. A message that the model provider's content filter blocks also gets a polite refusal instead of an error, and is not retried.
@@ -142,7 +142,7 @@ Supported pollutant codes: `pm10`, `pm25`, `no2`, `o3`, and `pm1`. A supported c
 - Use `start_date` and `end_date` for explicit dates; the end date is inclusive.
 - `weeks_before_latest=0` selects the most recent seven-day window ending at the latest available reading.
 - `weeks_before_latest=1` selects the preceding seven-day window.
-- Chat requests require an explicit period. When it is missing, the backend asks the user instead of allowing the model to choose a default. The latest-week option is calculated from the latest data timestamp, not today's date.
+- A chat question without a period is answered for the most recent 7 days with data (`ASSUME_LATEST_WEEK=true`, the default), and the answer says that the period was assumed. With `ASSUME_LATEST_WEEK=false` the backend asks for the period instead. The model never picks a period itself. The latest week is calculated from the latest data timestamp, not today's date.
 - When explicit dates are supplied alongside `weeks_before_latest=0`, the zero is ignored. Combining explicit dates with a nonzero week offset returns an error.
 
 ### Request interpretation and clarification
@@ -219,7 +219,7 @@ If the file already exists, edit it directly. Restart the app after changing set
 
 **Time:** days are counted on the UTC+1 ("CET") clock, the EU air-quality reporting convention, with no summer-time shift. The Connector's timestamps stay UTC instants; a reading at 23:30 UTC belongs to the next CET day. Dates in questions mean CET days, and the answer labels times "CET".
 
-**Health:** `GET /api/health` is instant and offline (safe as a container probe) and reports `model_ready` and `model_error`. `GET /api/health?probe=true` also asks the Connector (one record per dataset) and the model server, and says what is wrong. The app starts even if the model cannot be set up (for example an empty `ANTHROPIC_API_KEY`); chat then answers with a clear 503 explaining what to fix.
+**Health:** `GET /api/live` (liveness, always 200) and `GET /api/ready` (readiness: 503 with `problems` until the model and, with `DATA_MODE=connector`, the `air_measurements` dataset are set up) are instant and offline; use them as the container probes. `GET /api/health` is also offline, but always 200 (`status` may be `degraded`), and reports `model_ready` and `model_error`. `GET /api/health?probe=true` also asks the Connector (one record per dataset) and the model server, and says what is wrong. The app starts even if the model cannot be set up (for example an empty `ANTHROPIC_API_KEY`); chat then answers with a clear 503 explaining what to fix.
 
 **Reading large windows:** pages are read in parallel (`FETCH_WORKERS`). If the page budget runs out inside the requested window, the window is read again one CET day at a time (each day with its own budget), provided the endpoint honours `fromTime`/`toTime`. If data is still incomplete, the facts start with a WARNING and the answer must say so.
 
@@ -313,9 +313,11 @@ Expected values are specific to the included **sample data**. Run with `DATA_MOD
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /` | Chat interface. |
-| `GET /api/health` | Data mode, model, and configured datasets. |
+| `GET /api/live` | Liveness probe: 200 while the process serves requests. |
+| `GET /api/ready` | Readiness probe: 200 when questions can be answered, otherwise 503 with `problems`. |
+| `GET /api/health` | Data mode, model, and configured datasets (always 200; `?probe=true` checks the Connector and the model). |
 | `POST /api/chat/stream` | Streams newline-delimited JSON: `session`, `step`, then `result` or `error`. Errors after streaming starts carry a `status` field; the HTTP response is already 200. |
-| `POST /api/chat` | Sends a question; returns an answer, `session_id`, `evidence`, and `meta`. |
+| `POST /api/chat` | Sends a question; returns an answer, `session_id`, `evidence`, and `meta`. `meta.context_lost: true` means the server no longer knew the `session_id` (restart or eviction): the answer starts a fresh context. |
 | `POST /api/reset` | Resets server-side conversation history for a `session_id`. |
 
 Example request:
@@ -346,6 +348,8 @@ dist/msairagent-chart.zip
 ```
 
 The chart in `deploy/chart/msairagent` defines a Flux `HelmRelease` that uses DS2's `ds2modulebase4` chart. The image name and tag come from `values.yaml`. The packaging script sets the requested tag in a temporary chart copy, so the ZIP matches the built image without editing the source chart. It fails early if Docker is unavailable.
+
+Run **one replica with one worker** (the image starts uvicorn with `--workers 1`): conversations are kept in process memory (at most 200, oldest dropped), so another replica would not see them and a restart loses the context of follow-up questions. The browser keeps the chat history, and the page then says the earlier conversation is no longer available. The base chart's keys for replicas and probes are not confirmed; `values.yaml` notes the intended settings (`/api/live`, `/api/ready`, port 8080, 1 replica).
 
 The Docker image and chart default to **Connector + Azure GPT-5.4**. The `.env` used on your laptop is excluded from the image. Before deployment, supply the following privately using the organizer's deployment-parameter procedure:
 
@@ -399,11 +403,13 @@ deploy/chart/           DS2 chart for the Marketplace
 
 - Sensor comparison supports period averages and the highest hourly readings. Highest daily averages, medians, and other ranking measures require the user to choose a supported alternative.
 - Comparisons calculate results for all matching sensors; explicit date ranges are limited to approximately two months.
-- Traffic checks show whether readings moved together, never that traffic caused them. With the live data they compare against all counters together, for weeks up to 2 November 2026.
+- Traffic checks show whether readings moved together, never that traffic caused them, and report the hourly link and the high days separately. With the live data each sensor is compared with the nearest counter within 1 km, for weeks up to 2 November 2026; without counter positions all counters are added together.
+- Units are not stated in the data. Values are assumed to be µg/m³; until the pilot confirms this (`units_confirmed` in `knowledge/air_quality_limits.json`), every limit result carries that assumption in the facts and in a note under the answer.
 - Bike-hire data lists station names and slot counts only; it has no availability.
-- Chats are stored in the browser's `localStorage`. Model context lives in server memory; successful responses retain the last six user turns. Restarting the server clears that context.
+- Chats are stored in the browser's `localStorage`. Model context lives in server memory; successful responses retain the last six user turns. Restarting the server clears that context; the page then says the earlier conversation is no longer available.
 - References are stored in `knowledge/air_quality_limits.json`. Current and post-2030 rules are distinguished; WHO values have not yet been added. Source: [European Commission air quality standards](https://environment.ec.europa.eu/topics/air/air-quality/eu-air-quality-standards_en).
 - The live behaviour above was built from data fetched from the Connector on 4 December 2026. Offers and tokens can change.
+- The packaged image was last checked locally (Connector + Azure, probes, questions, follow-up, restart) on 4 December 2026: see [docs/container-check-2026-12-04.md](docs/container-check-2026-12-04.md). It has not yet been run in the DS2 sandbox.
 
 ## Troubleshooting
 

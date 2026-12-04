@@ -37,6 +37,9 @@ LEADING_ROWS = 5
 MIN_RANKED_PERCENT = 25  # derived sensor lists: below this share of hours a sensor is named, not ranked
 MAX_WEEKS_BACK = 52
 HOURLY_PEAK_CHART_MAX_DAYS = 14
+LIMIT_WORDS = re.compile(r"\blimit\b|target value", re.IGNORECASE)
+UNIT_CAVEAT = ("Units: the data does not state them; the readings are assumed to be in µg/m³, which the pilot has "
+               "not confirmed yet. Every limit result here holds only if that assumption is right.")
 RANK_BY_ALIASES = {
     "period_average": "period_average", "average": "period_average", "mean": "period_average", "avg": "period_average",
     "highest_hourly": "highest_hourly", "highest": "highest_hourly", "peak": "highest_hourly", "max": "highest_hourly",
@@ -66,6 +69,9 @@ def clean_rank_by(value) -> str | None:
 
 # No "not" or "no": the translator insists on a plain negation for those.
 UNCERTAIN_LIMIT = "Uncertain, only from the records that were read: "
+# Ends the sentence that counts thin sensors past MAX_MODEL_ROWS judged and not above a limit: a limit result
+# too, so after a partial read it is marked like the sentence of each sensor (see _limit_facts).
+QUIET_SENSORS = " more sensor(s) were judged against the limits and were not above them."
 
 
 class AirQualityTools(OverviewTools, ContextTools):
@@ -380,13 +386,15 @@ class AirQualityTools(OverviewTools, ContextTools):
         faults = self._removed_faults(rows, sensors, start, end)
         period = summaries[0][1]["period"]
         self.evidence.add_period(period["start"], period["end"])
+        incomplete = self._read_incomplete(source)
+        if too_few := self._too_few_to_rank(key, period, summaries, sensors, incomplete):
+            return too_few
         ranking = analysis.rank(summaries, rank_by)
         names = {s.id: s.name for s in sensors}
         rows = analysis.ranking_rows(ranking)
         for row in rows:
             row["sensor_name"] = names[row["sensor_id"]]
         self.evidence.leading_sensor = rows[0]["sensor_id"] if rows else None
-        incomplete = self._read_incomplete(source)
         facts = self._ranking_facts(key, period, ranking, names, summaries, read_incomplete=bool(incomplete))
         if incomplete:
             facts.insert(0, incomplete)
@@ -437,6 +445,105 @@ class AirQualityTools(OverviewTools, ContextTools):
             **({"data_read_incomplete": True} if incomplete else {}),
             **({"skipped_sensors_not_measuring_this": skipped} if skipped else {}),
         }
+
+    def _too_few_to_rank(self, key, period, summaries, sensors, incomplete: str | None) -> dict[str, Any] | None:
+        """No sensor has readings in MIN_RANKED_PERCENT of the hours: any order would come from a few stray
+        readings, so the result names each sensor with its coverage instead of a ranking or a leader. A day or
+        hour with enough readings is still judged against the limits, as summarize_air_quality would judge it:
+        the sensors are not ranked, but their limit results are kept, sensor by sensor."""
+        with_data = sorted(((sid, m) for sid, m in summaries if m["status"] == "ok"),
+                           key=lambda p: -p[1]["hours_with_reading"])
+        if not with_data or any(m["completeness_percent"] >= MIN_RANKED_PERCENT for _, m in with_data):
+            return None
+        info = self.limits["pollutants"][key]
+        names = {s.id: s.name for s in sensors}
+        rows = [{"sensor_name": names[sid], "hours_with_reading": m["hours_with_reading"],
+                 "hours_expected": m["hours_expected"], "completeness_percent": m["completeness_percent"],
+                 **({"limit_checks": m["limit_checks"]} if m.get("limit_checks") else {})}
+                for sid, m in with_data[:MAX_MODEL_ROWS]]
+        span = f"{period['start']} to {period['end']} ({period['days']} days)"
+        # after a partial read the few readings may be all that could be read, not all the sensors sent
+        read = ", in the records that were read" if incomplete else ""
+        listed = "; ".join(f"{r['sensor_name']} {r['hours_with_reading']} of {r['hours_expected']} hours "
+                           f"({r['completeness_percent']}%)" for r in rows)
+        facts = [f"{info['name']}, {span}{read}: too few readings to rank the sensors. No sensor has readings in at "
+                 f"least {MIN_RANKED_PERCENT}% of the hours, so no sensor is named highest or lowest and no average "
+                 f"is compared. Readings per sensor: {listed}."]
+        facts += self._thin_limit_facts(info, [(names[sid], m) for sid, m in with_data])
+        without = [names[sid] for sid, m in summaries if m["status"] != "ok"]
+        if without:
+            facts.append(f"No {info['name']} readings at all: {', '.join(without)}.")
+        if incomplete:
+            facts.insert(0, incomplete)
+        self.evidence.warn(self._text("incomplete_comparison", sensors=", ".join(r["sensor_name"] for r in rows)))
+        shown, facts = self._limit_facts(facts, [m for _, m in with_data], bool(incomplete))
+        self._facts(shown)
+        if incomplete:
+            rows = [self._unconfirmed(r) for r in rows]
+        # the rows stop at MAX_MODEL_ROWS, and after a partial read so do the limit sentences: every sensor's
+        # limit result still reaches the model here
+        cut = ({"sensors_with_readings": len(with_data),
+                "limit_results_of_all_sensors": self._limits_across([(names[sid], m) for sid, m in with_data],
+                                                                    bool(incomplete))}
+               if len(with_data) > MAX_MODEL_ROWS else {})
+        return {"period": period, "status": "too_few_readings_to_rank", "pollutant_info": self._info(key),
+                "sensors_with_too_few_readings": rows, **cut,
+                **({"sensors_without_data": without} if without else {}), "facts": facts,
+                **({"data_read_incomplete": True} if incomplete else {})}
+
+    @staticmethod
+    def _limits_across(named: list[tuple[str, dict[str, Any]]], incomplete: bool) -> list[dict[str, Any]]:
+        """Each rule across all sensors: every sensor above it by name, the others counted, those with nothing
+        to judge apart, so none reads as having stayed below. After a partial read the verdict and counts are
+        named after the records that were read, with certain=False, as in analysis.limit_verdicts."""
+        read = analysis.IN_RECORDS_READ if incomplete else ""
+        across: dict[str, dict[str, Any]] = {}
+        for name, m in named:
+            for c in m.get("limit_checks", []):
+                entry = across.setdefault(c["rule"], {"rule": c["rule"], "in_force": c["in_force"], "limit": c["limit"],
+                                                     "sensors_above": [], "sensors_judged_and_not_above": 0,
+                                                     "sensors_with_nothing_to_judge": 0})
+                unit = "hours" if "hours_above" in c else "days"
+                if not c[f"{unit}_evaluated"]:
+                    entry["sensors_with_nothing_to_judge"] += 1
+                elif c[f"{unit}_above"]:
+                    entry["sensors_above"].append({"sensor_name": name, f"{unit}_above{read}": c[f"{unit}_above"],
+                                                   f"{unit}_evaluated{read}": c[f"{unit}_evaluated"]})
+                else:
+                    entry["sensors_judged_and_not_above"] += 1
+        for entry in across.values():
+            verdict = ("above_limit_at_some_sensors" if entry["sensors_above"] else
+                       "no_sensor_above_on_the_days_that_could_be_judged" if entry["sensors_judged_and_not_above"]
+                       else "cannot_be_judged")
+            entry["verdict"] = verdict + read
+            if incomplete:
+                entry["certain"] = False
+        return list(across.values())
+
+    @staticmethod
+    def _thin_limit_facts(info, named: list[tuple[str, dict[str, Any]]]) -> list[str]:
+        """Limit results of sensors too thin to rank, one sentence per sensor and rule, for the days or hours
+        that could be judged. Past MAX_MODEL_ROWS sensors only those above a limit are spelled out."""
+        unit, facts, judged_any, quiet, nothing = info["unit"], [], False, 0, []
+        for i, (name, m) in enumerate(named):
+            judged = [c for c in m.get("limit_checks", []) if c.get("days_evaluated", c.get("hours_evaluated"))]
+            if not judged:
+                if m.get("limit_checks"):
+                    nothing.append(name)
+                continue
+            judged_any = True
+            if i < MAX_MODEL_ROWS or any(c.get("days_above", c.get("hours_above")) for c in judged):
+                facts += [f"{name}: {analysis.limit_fact(c, unit)}" for c in judged]
+            else:
+                quiet += 1
+        if quiet:
+            facts.append(f"{quiet}{QUIET_SENSORS}")
+        if nothing:
+            more = f" and {len(nothing) - MAX_MODEL_ROWS} more" if len(nothing) > MAX_MODEL_ROWS else ""
+            facts.append(f"Not enough readings on any day to check the limits: {', '.join(nothing[:MAX_MODEL_ROWS])}{more}.")
+        if judged_any and info.get("no_daily_limit_now"):
+            facts.append(info["no_daily_limit_now"])
+        return facts
 
     def _compact_ranking(self, key, period, ranking, rows) -> tuple[list[str], dict[str, Any]]:
         """Many sensors: cut the ranking in place to its leading rows and the last one, and summarise the limit
@@ -832,12 +939,25 @@ class AirQualityTools(OverviewTools, ContextTools):
             result = fn(*fn_args)
             if name != "find_sensors":
                 self.analysis_ran = True
-            return result
+            return self._with_unit_caveat(result)
         except ToolError as exc:
             return {"error": str(exc)}
         except (DataSourceError, DatasetNotConfigured) as exc:
             self.evidence.warn(self._text("not_retrieved", error=exc))
             return {"error": f"Data could not be retrieved: {exc}"}
+
+    def _with_unit_caveat(self, result: Any) -> Any:
+        """Until the pilot confirms the units, a limit result is only as good as the µg/m³ assumption: say so
+        next to every result that judges a limit, so it is never presented as a settled compliance finding."""
+        if self.limits.get("units_confirmed", True) or not isinstance(result, dict) or "error" in result:
+            return result
+        facts = result.get("facts") or []
+        if not any(LIMIT_WORDS.search(f) for f in facts if isinstance(f, str)):
+            return result
+        self.evidence.warn(self._text("unit_assumed"))
+        self._facts([UNIT_CAVEAT])
+        return {**result, "unit_assumed": {"unit": "µg/m³", "confirmed": False},
+                "facts": [*facts, UNIT_CAVEAT]}
 
     @property
     def _lang(self) -> str:
@@ -856,17 +976,20 @@ class AirQualityTools(OverviewTools, ContextTools):
         total = source.total_available or "more"
         return (
             f"WARNING: only {source.records} of {total} records of the {what} data could be read, "
-            "so the figures below may be incomplete or wrong. Tell the user this before anything else and "
-            "do not present counts of days over a limit as certain."
+            "so the figures below may be incomplete or wrong. Before anything else, tell the user that only part "
+            "of the data could be read (few readings at a sensor is another matter), and do not present counts "
+            "of days over a limit as certain."
         )
 
     def _limit_facts(self, facts: list[str], summaries: list[dict[str, Any]], incomplete: bool) -> tuple[list[str], list[str]]:
         """(facts shown to the user, facts given to the model). After a partial read the flat limit sentences
-        are kept from the model, which gets limit_verdicts instead, and are marked where the user sees them."""
+        are kept from the model, which gets limit_verdicts (and limit_results_of_all_sensors) instead, and are
+        marked where the user sees them."""
         if not incomplete:
             return facts, facts
         limits = {analysis.limit_fact(c, s["unit"]) for s in summaries for c in s.get("limit_checks", [])}
-        scoped_limits = {f for f in facts if any(f == limit or f.endswith(": " + limit) for limit in limits)}
+        scoped_limits = {f for f in facts if any(f == limit or f.endswith(": " + limit) for limit in limits)
+                         or f.endswith(QUIET_SENSORS) and f.removesuffix(QUIET_SENSORS).isdigit()}
         return ([UNCERTAIN_LIMIT + f if f in scoped_limits else f for f in facts],
                 [f for f in facts if f not in scoped_limits])
 

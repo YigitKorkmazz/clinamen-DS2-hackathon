@@ -44,6 +44,7 @@ WARNINGS: dict[str, dict[str, str]] = {
         "faulty_removed": '{sensor}: faulty readings removed before calculating: {count}.',
         "traffic_ends": 'Traffic counts end on {date}; there is no traffic data after that day.',
         "place_unconfirmed": "Sensor places shown are unconfirmed: they come from the organisers' materials, not from the data.",
+        "unit_assumed": "Limit results assume the readings are in µg/m³: the data does not state its units and the pilot has not confirmed them yet.",
     },
     "sl": {
         "no_readings": "{sensor}: v tem obdobju ni meritev za {pollutant}.",
@@ -63,6 +64,7 @@ WARNINGS: dict[str, dict[str, str]] = {
         "faulty_removed": '{sensor}: pred izračunom odstranjene napačne meritve: {count}.',
         "traffic_ends": 'Podatki o prometu se končajo {date}; po tem dnevu jih ni.',
         "place_unconfirmed": 'Prikazane lokacije senzorjev niso potrjene: izvirajo iz gradiv organizatorjev, ne iz podatkov.',
+        "unit_assumed": "Rezultati glede mejnih vrednosti predpostavljajo, da so meritve v µg/m³: podatki enot ne navajajo, pilotni projekt pa jih še ni potrdil.",
     },
     "hu": {
         "no_readings": "{sensor}: ebben az időszakban nincsenek mérési adatok ({pollutant}).",
@@ -82,6 +84,7 @@ WARNINGS: dict[str, dict[str, str]] = {
         "faulty_removed": '{sensor}: a számítás előtt eltávolított hibás mérések száma: {count}.',
         "traffic_ends": 'A forgalmi adatok utolsó napja: {date}; ez után nincs forgalmi adat.',
         "place_unconfirmed": 'A szenzorok megadott helye nincs megerősítve: a szervezők anyagaiból származik, nem az adatokból.',
+        "unit_assumed": "A határérték-eredmények feltételezik, hogy a mérések µg/m³-ben vannak: az adatok nem adják meg a mértékegységet, és a pilot projekt még nem erősítette meg.",
     },
     "de": {
         "no_readings": "{sensor} hat in diesem Zeitraum keine Messwerte für {pollutant}.",
@@ -101,6 +104,7 @@ WARNINGS: dict[str, dict[str, str]] = {
         "faulty_removed": '{sensor}: Vor der Berechnung wurden fehlerhafte Messwerte entfernt: {count}.',
         "traffic_ends": 'Die Verkehrszählungen enden am {date}; danach gibt es keine Verkehrsdaten.',
         "place_unconfirmed": 'Die angezeigten Sensorstandorte sind unbestätigt: Sie stammen aus Unterlagen der Veranstalter, nicht aus den Daten.',
+        "unit_assumed": "Die Grenzwertergebnisse setzen voraus, dass die Messwerte in µg/m³ vorliegen: Die Daten nennen keine Einheit, und das Pilotprojekt hat sie noch nicht bestätigt.",
     },
     "it": {
         "no_readings": "{sensor}: nessuna misurazione di {pollutant} in questo periodo.",
@@ -120,6 +124,7 @@ WARNINGS: dict[str, dict[str, str]] = {
         "faulty_removed": '{sensor}: misurazioni errate rimosse prima del calcolo: {count}.',
         "traffic_ends": 'I conteggi del traffico terminano il {date}; dopo quel giorno non ci sono dati sul traffico.',
         "place_unconfirmed": 'Le posizioni dei sensori indicate non sono confermate: provengono dai materiali degli organizzatori, non dai dati.',
+        "unit_assumed": "I risultati sui valori limite presuppongono che le misure siano in µg/m³: i dati non indicano l'unità e il progetto pilota non l'ha ancora confermata.",
     },
     "fr": {
         "no_readings": "{sensor} : aucune mesure de {pollutant} sur cette période.",
@@ -139,6 +144,7 @@ WARNINGS: dict[str, dict[str, str]] = {
         "faulty_removed": '{sensor} : mesures erronées retirées avant le calcul : {count}.',
         "traffic_ends": "Les comptages de trafic s'arrêtent le {date} ; il n'y a pas de données de trafic après ce jour.",
         "place_unconfirmed": 'Les emplacements de capteurs indiqués ne sont pas confirmés : ils proviennent des documents des organisateurs, pas des données.',
+        "unit_assumed": "Les résultats par rapport aux valeurs limites supposent que les mesures sont en µg/m³ : les données n'indiquent pas l'unité et le projet pilote ne l'a pas encore confirmée.",
     },
     "tr": {
         "no_readings": "{sensor}: bu dönemde {pollutant} ölçümü yok.",
@@ -158,6 +164,7 @@ WARNINGS: dict[str, dict[str, str]] = {
         "faulty_removed": '{sensor}: hesaplamadan önce çıkarılan hatalı ölçüm sayısı: {count}.',
         "traffic_ends": 'Trafik sayımları {date} tarihinde bitiyor; bu günden sonra trafik verisi yok.',
         "place_unconfirmed": 'Gösterilen sensör konumları doğrulanmamıştır: verilerden değil, düzenleyicilerin materyallerinden alınmıştır.',
+        "unit_assumed": "Limit sonuçları ölçümlerin µg/m³ cinsinden olduğunu varsayar: veriler birimi belirtmiyor ve pilot ekip bunu henüz doğrulamadı.",
     },
     "el": {
         "no_readings": "{sensor}: δεν υπάρχουν μετρήσεις {pollutant} σε αυτή την περίοδο.",
@@ -177,6 +184,7 @@ WARNINGS: dict[str, dict[str, str]] = {
         "faulty_removed": '{sensor}: λανθασμένες μετρήσεις που αφαιρέθηκαν πριν από τον υπολογισμό: {count}.',
         "traffic_ends": 'Οι καταμετρήσεις κυκλοφορίας τελειώνουν στις {date}· μετά από αυτή την ημέρα δεν υπάρχουν δεδομένα κυκλοφορίας.',
         "place_unconfirmed": 'Οι θέσεις των αισθητήρων που εμφανίζονται δεν είναι επιβεβαιωμένες: προέρχονται από υλικό των διοργανωτών, όχι από τα δεδομένα.',
+        "unit_assumed": "Τα αποτελέσματα για τις οριακές τιμές προϋποθέτουν ότι οι μετρήσεις είναι σε µg/m³: τα δεδομένα δεν αναφέρουν μονάδα και το πιλοτικό έργο δεν την έχει επιβεβαιώσει ακόμη.",
     },
     "ro": {
         "no_readings": "{sensor}: nu există măsurători de {pollutant} în această perioadă.",
@@ -196,6 +204,7 @@ WARNINGS: dict[str, dict[str, str]] = {
         "faulty_removed": '{sensor}: măsurători eronate eliminate înainte de calcul: {count}.',
         "traffic_ends": 'Numărătorile de trafic se opresc la {date}; după această zi nu există date de trafic.',
         "place_unconfirmed": 'Amplasamentele senzorilor afișate nu sunt confirmate: provin din materialele organizatorilor, nu din date.',
+        "unit_assumed": "Rezultatele privind valorile limită presupun că măsurătorile sunt în µg/m³: datele nu precizează unitatea, iar proiectul pilot nu a confirmat-o încă.",
     },
 }
 

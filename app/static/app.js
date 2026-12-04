@@ -87,7 +87,6 @@
       colRecords: "Records",
       recordsOf: "{records} of {total}",
       partial: "partial",
-      fetched: "fetched {time}",
       answerChecks: "Answer checks",
       answerChecksNote: "The first draft of this answer failed these checks and was rewritten:",
       agentSteps: "Agent steps",
@@ -113,6 +112,7 @@
       mapMarker: "{name} — sensor details",
       mapOpenOsm: "Open in OpenStreetMap",
       mapAttribution: "{osm} contributors",
+      contextLost: "The earlier conversation is no longer available on the server, so this answer does not use it.",
     },
     sl: {
       langLabel: "Jezik",
@@ -188,7 +188,6 @@
       colRecords: "Zapisi",
       recordsOf: "{records} od {total}",
       partial: "delno",
-      fetched: "pridobljeno {time}",
       answerChecks: "Preverjanje odgovora",
       answerChecksNote: "Prvi osnutek tega odgovora ni prestal teh preverjanj, zato je bil napisan na novo:",
       agentSteps: "Koraki agenta",
@@ -222,6 +221,7 @@
       mapMarker: "{name} – podrobnosti senzorja",
       mapOpenOsm: "Odpri v OpenStreetMap",
       mapAttribution: "sodelujoči pri {osm}",
+      contextLost: "Prejšnji pogovor na strežniku ni več na voljo, zato ga ta odgovor ne upošteva.",
     },
     hu: {
       langLabel: "Nyelv",
@@ -294,7 +294,6 @@
       colRecords: "Rekordok",
       recordsOf: "{records} / {total}",
       partial: "részleges",
-      fetched: "lekérve: {time}",
       answerChecks: "Válaszellenőrzés",
       answerChecksNote: "A válasz első változata nem felelt meg ezeknek az ellenőrzéseknek, ezért újraírtuk:",
       agentSteps: "Az ügynök lépései",
@@ -317,6 +316,7 @@
       mapMarker: "{name} – szenzor részletei",
       mapOpenOsm: "Megnyitás az OpenStreetMapen",
       mapAttribution: "{osm} közreműködők",
+      contextLost: "A korábbi beszélgetés már nem érhető el a szerveren, ezért ez a válasz nem veszi figyelembe.",
     },
     de: {
       langLabel: "Sprache",
@@ -389,7 +389,6 @@
       colRecords: "Einträge",
       recordsOf: "{records} von {total}",
       partial: "unvollständig",
-      fetched: "abgerufen am {time}",
       answerChecks: "Antwortprüfungen",
       answerChecksNote: "Der erste Entwurf dieser Antwort hat diese Prüfungen nicht bestanden und wurde neu geschrieben:",
       agentSteps: "Schritte des Agenten",
@@ -415,6 +414,7 @@
       mapMarker: "{name} – Sensordetails",
       mapOpenOsm: "In OpenStreetMap öffnen",
       mapAttribution: "{osm}-Mitwirkende",
+      contextLost: "Das bisherige Gespräch ist auf dem Server nicht mehr verfügbar, daher berücksichtigt diese Antwort es nicht.",
     },
     it: {
       langLabel: "Lingua",
@@ -487,7 +487,6 @@
       colRecords: "Record",
       recordsOf: "{records} su {total}",
       partial: "parziale",
-      fetched: "acquisito il {time}",
       answerChecks: "Verifiche della risposta",
       answerChecksNote: "La prima bozza di questa risposta non ha superato queste verifiche ed è stata riscritta:",
       agentSteps: "Passaggi dell'agente",
@@ -513,6 +512,7 @@
       mapMarker: "{name} – dettagli del sensore",
       mapOpenOsm: "Apri in OpenStreetMap",
       mapAttribution: "contributori di {osm}",
+      contextLost: "La conversazione precedente non è più disponibile sul server, quindi questa risposta non ne tiene conto.",
     },
     fr: {
       langLabel: "Langue",
@@ -585,7 +585,6 @@
       colRecords: "Enregistrements",
       recordsOf: "{records} sur {total}",
       partial: "partiel",
-      fetched: "récupéré le {time}",
       answerChecks: "Vérifications de la réponse",
       answerChecksNote: "La première version de cette réponse n'a pas passé ces vérifications et a été réécrite :",
       agentSteps: "Étapes de l'agent",
@@ -613,6 +612,7 @@
       mapMarker: "{name} – détails du capteur",
       mapOpenOsm: "Ouvrir dans OpenStreetMap",
       mapAttribution: "les contributeurs d'{osm}",
+      contextLost: "La conversation précédente n'est plus disponible sur le serveur ; cette réponse n'en tient donc pas compte.",
     },
     tr: {
       langLabel: "Dil",
@@ -685,7 +685,6 @@
       colRecords: "Kayıtlar",
       recordsOf: "{records} / {total}",
       partial: "kısmi",
-      fetched: "alınma zamanı: {time}",
       answerChecks: "Yanıt kontrolleri",
       answerChecksNote: "Bu yanıtın ilk taslağı aşağıdaki kontrollerden geçemedi ve yeniden yazıldı:",
       agentSteps: "Ajan adımları",
@@ -708,6 +707,7 @@
       mapMarker: "{name} – sensör ayrıntıları",
       mapOpenOsm: "OpenStreetMap'te aç",
       mapAttribution: "{osm} katkıda bulunanlar",
+      contextLost: "Önceki konuşma artık sunucuda mevcut değil, bu nedenle bu yanıt onu dikkate almıyor.",
     },
     el: {
       langLabel: "Γλώσσα",
@@ -780,7 +780,6 @@
       colRecords: "Εγγραφές",
       recordsOf: "{records} από {total}",
       partial: "μερικό",
-      fetched: "λήψη {time}",
       answerChecks: "Έλεγχοι απάντησης",
       answerChecksNote: "Το πρώτο προσχέδιο αυτής της απάντησης δεν πέρασε αυτούς τους ελέγχους και ξαναγράφτηκε:",
       agentSteps: "Βήματα του βοηθού",
@@ -806,6 +805,7 @@
       mapMarker: "{name} – λεπτομέρειες αισθητήρα",
       mapOpenOsm: "Άνοιγμα στο OpenStreetMap",
       mapAttribution: "συντελεστές του {osm}",
+      contextLost: "Η προηγούμενη συνομιλία δεν είναι πλέον διαθέσιμη στον διακομιστή, οπότε αυτή η απάντηση δεν τη λαμβάνει υπόψη.",
     },
     ro: {
       langLabel: "Limbă",
@@ -878,7 +878,6 @@
       colRecords: "Înregistrări",
       recordsOf: "{records} din {total}",
       partial: "parțial",
-      fetched: "preluat la {time}",
       answerChecks: "Verificări ale răspunsului",
       answerChecksNote: "Prima variantă a acestui răspuns nu a trecut aceste verificări și a fost rescrisă:",
       agentSteps: "Pașii asistentului",
@@ -909,6 +908,7 @@
       mapMarker: "{name} – detalii despre senzor",
       mapOpenOsm: "Deschide în OpenStreetMap",
       mapAttribution: "contributorii {osm}",
+      contextLost: "Conversația anterioară nu mai este disponibilă pe server, așa că acest răspuns nu ține cont de ea.",
     },
   };
 
@@ -1032,16 +1032,6 @@
     flush();
     return out.join("");
   }
-  // Times are shown on fixed UTC+1 (CET), the same days the server counts; Etc/GMT-1 is UTC+1.
-  function fmtTime(iso) {
-    if (!iso) return "";
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return String(iso);
-    try {
-      return new Intl.DateTimeFormat(lang, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-        timeZone: "Etc/GMT-1" }).format(date) + " CET";
-    } catch { return new Date(date.getTime() + 3600000).toISOString().replace("T", " ").slice(0, 16) + " CET"; }
-  }
   function shortTitle(text) {
     const full = String(text || i18n("newConversation")).trim().replace(/\s+/g, " ");
     const words = full.split(" ").slice(0, 5).join(" ");
@@ -1137,6 +1127,8 @@
       const said = t.pending || t.error ? null : t.clar?.language || t.lang;
       const mark = said ? ` lang="${esc(said)}"` : "";
       if (mark) body = `<div${mark}>${body}</div>`;
+      // The server restarted or dropped this conversation: earlier turns are only on this device now.
+      if (t.contextLost && !t.pending && !t.error) body = `<p class="context-note" role="note">${icon.info}${esc(i18n("contextLost"))}</p>${body}`;
       const ev = t.evidence;
       // Data notes are written by the code that fetched the data, not by the model.
       const notes = ev && !t.pending && ev.warnings.length
@@ -1241,7 +1233,7 @@
       ev.sensors.map((s) => `<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${esc(s.area)}</td></tr>`).join("")}</table></div>`);
     if (ev.sources.length) parts.push(`<div class="ev-block"><h3>${esc(i18n("dataSources"))}</h3><table class="ev-table"><tr><th>${esc(i18n("colDataset"))}</th><th>${esc(i18n("colRecords"))}</th></tr>${
       ev.sources.map((s) => `<tr>
-        <td>${esc(s.catalog_id)}<br><code>${esc(s.endpoint)}</code>${Object.keys(s.params).length ? `<br><code>${esc(JSON.stringify(s.params))}</code>` : ""}<br><code>${esc(i18n("fetched", { time: fmtTime(s.fetched_at) }))}</code></td>
+        <td>${esc(s.catalog_id)}<br><code>${esc(s.endpoint)}</code>${Object.keys(s.params).length ? `<br><code>${esc(JSON.stringify(s.params))}</code>` : ""}</td>
         <td>${esc(s.total_available != null ? i18n("recordsOf", { records: s.records, total: s.total_available }) : s.records)}${s.truncated ? `<br><strong>${esc(i18n("partial"))}</strong>` : ""}</td></tr>`).join("")}</table></div>`);
     if (ev.answer_checks && ev.answer_checks.length) parts.push(`<div class="ev-block"><h3>${esc(i18n("answerChecks"))}</h3><p class="fine">${esc(i18n("answerChecksNote"))}</p><ul class="facts">${ev.answer_checks.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`);
     if (ev.tool_calls.length) parts.push(`<div class="ev-block steps"><h3>${esc(i18n("agentSteps"))}</h3>${ev.tool_calls.map((t) => `<code>${esc(t.tool)}(${esc(JSON.stringify(t.args))})</code>`).join("")}</div>`);
@@ -1317,6 +1309,7 @@
       if (!body) throw new Error(i18n("errConnectionEnded"));
       chat.sessionId = body.session_id;
       chat.turns.forEach((t) => { if (t !== turn && isOpen(t)) t.closed = true; }); // the server keeps one open question
+      if (body.meta && body.meta.context_lost) turn.contextLost = true;
       if (body.type === "clarification") turn.clar = body.clarification;
       else { turn.a = body.answer; turn.lang = body.language || null; turn.evidence = body.evidence; turn.settled = body.settled || null; turn.fallback = !!(body.meta && body.meta.fallback); turn.followUps = body.follow_ups || []; }
     } catch (err) {

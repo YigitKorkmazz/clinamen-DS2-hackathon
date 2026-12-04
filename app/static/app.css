@@ -195,6 +195,8 @@ svg { display: block; }
 .answer-notes ul { margin: 0; padding-left: 18px; color: var(--ink-soft); font-size: 13.5px; line-height: 1.45; }
 .answer-notes li + li { margin-top: 3px; }
 .answer-notes svg { width: 16px; height: 16px; flex: none; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; }
+.answer p.context-note { display: flex; align-items: flex-start; gap: 7px; margin: 0 0 10px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.context-note svg { width: 16px; height: 16px; flex: none; margin-top: 1px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; }
 .facts { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
 .facts li { margin-bottom: 6px; }
 .ev-block .fine { margin: 0 0 6px; font-size: 13px; color: var(--muted); }

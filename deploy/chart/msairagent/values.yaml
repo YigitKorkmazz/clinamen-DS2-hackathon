@@ -7,6 +7,17 @@
 # ... or an Ollama server the cluster can reach (NOT the localhost of a laptop):
 #   LLM_PROVIDER: "ollama", LLM_MODEL: <model>, OLLAMA_BASE_URL: "http://<reachable-host>:11434/v1"
 # With neither set up the agent still starts, and /api/health says what is missing.
+#
+# FOR THE OPERATOR - probes and replicas (NOT set by this chart).
+# The base chart ds2modulebase4 (GitRepository ds2charts) is not in this repository and its
+# value keys for probes and replicas could not be confirmed, so none are set here. If it
+# supports them, or you edit the Deployment by hand, the intended settings are:
+#   replicas: 1          conversations live in the pod's memory; a second replica would not see
+#                        them (the image also runs a single uvicorn worker for the same reason)
+#   liveness probe:      HTTP GET /api/live  on port 8080 (never fails for a model or Connector outage)
+#   readiness probe:     HTTP GET /api/ready on port 8080 (503 until the model and the
+#                        air_measurements dataset are set up; instant, contacts nothing)
+# Do not point a probe at /api/health?probe=true: it calls the Connector and the model.
 image:
   name: msairagent
   tag: "0.1.0"

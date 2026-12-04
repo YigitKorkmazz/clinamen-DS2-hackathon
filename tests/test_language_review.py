@@ -15,7 +15,7 @@ from app.translate import keeps_numbers
 from tests.test_answer_check import CALL, SUMMARY, history
 from tests.test_multilingual import QUESTIONS, ambiguous, api, choose, post  # noqa: F401 - api is a fixture
 
-NOT_TRAFFIC = {"traffic_does_not_explain"}
+NOT_TRAFFIC = {"no_link_found"}
 BLAMES = {
     "en": "The pollution was caused by traffic.",
     "sl": "Onesnaženje je povzročil promet.",
@@ -58,11 +58,27 @@ def test_a_false_traffic_cause_is_caught_and_a_denial_passes(language):
     assert unsupported_cause_claims(DENIES[language], NOT_TRAFFIC, language) == []
 
 
+READ_IN_PART = {
+    "en": "Only part of the data could be read.",
+    "sl": "Prebrati je bilo mogoče le del podatkov.",
+    "hu": "Az adatoknak csak egy részét sikerült beolvasni.",
+    "de": "Es konnte nur ein Teil der Daten abgerufen werden.",
+    "it": "È stato possibile leggere solo una parte dei dati.",
+    "fr": "Seule une partie des données a pu être récupérée.",
+    "tr": "Verilerin yalnızca bir kısmı okunabildi.",
+    "el": "Μόνο μέρος των δεδομένων μπόρεσε να διαβαστεί.",
+    "ro": "Doar o parte din date a putut fi citită.",
+}
+
+
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_an_incomplete_read_may_be_admitted_in_any_language(language):
+def test_a_partial_read_may_be_admitted_in_any_language(language):
     result = {"data_read_incomplete": True, "facts": ["WARNING: only part was read."]}
-    problems = check_answer(INCOMPLETE[language], "PM10?", history("PM10?", result), CALL("pm10"), language=language)
+    problems = check_answer(READ_IN_PART[language], "PM10?", history("PM10?", result), CALL("pm10"), language=language)
     assert not any(p.code == "partial_read" for p in problems)
+    # "the data is incomplete" could as well be a sensor that sent little: it does not say the read stopped
+    problems = check_answer(INCOMPLETE[language], "PM10?", history("PM10?", result), CALL("pm10"), language=language)
+    assert any(p.code == "partial_read" for p in problems)
 
 
 @pytest.mark.parametrize("language", LANGUAGES)

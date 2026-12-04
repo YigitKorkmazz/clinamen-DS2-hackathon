@@ -47,7 +47,9 @@ def test_episode_days_had_ordinary_traffic():
     assert sorted(h["date"] for h in high) == ["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13"]
     assert all(95 <= h["traffic_percent_of_usual"] <= 105 for h in high)
     assert result["days"]["high_days_traffic"] == "ordinary"
-    assert out["verdict"]["overall"] == "traffic_does_not_explain"
+    # PM10 moves a little with traffic hour by hour, but the episode days had ordinary traffic: both are reported
+    assert out["verdict"]["overall"] == "follows_traffic_hour_by_hour"
+    assert out["verdict"]["hourly_link"] == "follows_traffic" and out["verdict"]["high_days"] == "not_higher"
     assert any("compared with a usual day: ordinary" in f for f in out["facts"])
     assert not any("explain" in f or "caused" in f for f in out["facts"])  # facts carry numbers and labels, no conclusion
 
@@ -60,6 +62,13 @@ def test_rush_hour_no2_follows_traffic_and_far_sensors_are_skipped():
     assert busy["average"] > 2 * quiet["average"]
     assert out["sensors_without_nearby_counter"] == ["5405"]
     assert any("no traffic counter within 1 km of Sample sensor 5 - Bakovci" in f for f in out["facts"])
+
+
+def test_rush_hour_no2_is_reported_as_following_traffic():
+    """Regression: NO2 tracks traffic at every sensor (correlation up to 0.95) and used to be 'does not explain'."""
+    v = make_tools().check_traffic("no2", weeks_before_latest=0)["verdict"]
+    assert v["overall"] == "follows_traffic_hour_by_hour"
+    assert v["hourly_link"] == "follows_traffic" and v["high_days"] == "no_high_days"
 
 
 def test_a_quiet_week_has_no_standout_days_to_explain():
@@ -85,7 +94,10 @@ def test_traffic_check_respects_the_gate(scope):
     everywhere = Frame.from_text("Compare PM10 across all sensors in the previous week", scope)
     out = make_tools(everywhere, scope).check_traffic("no2", sensor_id="5401")  # the user's choices win
     assert {r["sensor_id"] for r in out["results"]} == {"5401", "5402", "5403", "5404"}
-    assert out["verdict"]["overall"] == "traffic_does_not_explain" and out["verdict"]["proves_cause"] is False
+    # The episode days had ordinary traffic everywhere, but two sensors follow traffic hour by hour and two
+    # hardly do: the sensors disagree, so neither "no link" nor "traffic" is claimed
+    assert out["verdict"]["overall"] == "mixed" and out["verdict"]["proves_cause"] is False
+    assert out["verdict"]["hourly_link"] == "mixed" and out["verdict"]["high_days"] == "not_higher"
     assert not any("Short answer" in f or "does NOT explain" in f for f in out["facts"])  # no prewritten conclusion
     assert "facts" not in out["results"][0]  # the numbers are returned once, not twice
     assert "PM10" in out["facts"][0] and "2026-11-08" in out["facts"][0]  # one compact line per sensor follows
@@ -252,13 +264,81 @@ def causal_problems(answer, overall):
 
 
 def test_a_cause_is_not_claimed_when_the_verdict_does_not_support_it():
-    assert causal_problems("The high PM10 was caused by heavy traffic on those days.", "traffic_does_not_explain")
-    assert causal_problems("Zaradi prometa je bil PM10 visok.", "traffic_does_not_explain")
+    assert causal_problems("The high PM10 was caused by heavy traffic on those days.", "no_link_found")
+    assert causal_problems("Zaradi prometa je bil PM10 visok.", "no_link_found")
     assert causal_problems("Traffic explains the peaks.", "mixed")
 
 
 def test_denying_the_cause_or_a_supported_verdict_is_fine():
-    assert not causal_problems("Traffic does not explain the high days; it was ordinary on those days.", "traffic_does_not_explain")
-    assert not causal_problems("Promet ne pojasnjuje visokih vrednosti.", "traffic_does_not_explain")
+    assert not causal_problems("Traffic does not explain the high days; it was ordinary on those days.", "no_link_found")
+    assert not causal_problems("Promet ne pojasnjuje visokih vrednosti.", "no_link_found")
     assert not causal_problems("Traffic may have contributed: it was 130% of usual.", "traffic_may_have_contributed")
-    assert not causal_problems("PM10 was high on 2026-11-10 and traffic was ordinary.", "traffic_does_not_explain")
+    assert not causal_problems("PM10 was high on 2026-11-10 and traffic was ordinary.", "no_link_found")
+
+
+# ---- the verdict judges the hourly link and the high days apart --------------------------------------------
+
+
+def _hours(days: int):
+    from datetime import timedelta
+    start = datetime(2026, 10, 1, tzinfo=UTC)
+    return [start + timedelta(hours=h) for h in range(24 * days)]
+
+
+def test_perfect_hourly_link_is_never_reported_as_no_link():
+    """Regression: correlation 1.00 with no standout day used to come out as 'traffic does not explain'."""
+    from app import traffic_analysis
+    hours = _hours(10)
+    counts = [(t, 100.0 + 50.0 * (t.hour % 12)) for t in hours]
+    series = [(t, v / 10) for t, v in counts]  # rises and falls exactly with traffic
+    out = traffic_analysis.analyse("Centre", "A", 0.2, series, counts, "NO2", "µg/m³", "1-10 October")
+    assert out["hourly"]["correlation"] == 1.0 and out["days"]["high_days"] == []
+    v = traffic_analysis.verdict([out])
+    assert v["overall"] == "follows_traffic_hour_by_hour"
+    assert v["hourly_link"] == "follows_traffic" and v["high_days"] == "no_high_days" and v["proves_cause"] is False
+    assert v["per_sensor"]["Centre"]["hourly_correlation"] == 1.0
+
+
+def test_verdict_combines_hourly_link_and_high_days():
+    from app import traffic_analysis
+
+    def result(name, strength, high):
+        days = {} if high == "not_assessed" else {"high_days": [] if high == "no_high_days" else [{}],
+                                                  **({} if high == "no_high_days" else {"high_days_traffic": high})}
+        return {"status": "ok", "sensor_name": name, "days": days,
+                "hourly": {"follows_traffic": strength, "correlation": None if strength == "not_assessed" else 0.5}}
+
+    def overall(*rows):
+        return traffic_analysis.verdict([result(f"s{i}", *r) for i, r in enumerate(rows)])["overall"]
+
+    assert overall(("strongly", "higher")) == "traffic_may_have_contributed"
+    assert overall(("hardly", "higher")) == "mixed"  # more traffic on the high days, but no hourly link
+    assert overall(("strongly", "ordinary")) == "follows_traffic_hour_by_hour"
+    assert overall(("moderately", "not_assessed")) == "follows_traffic_hour_by_hour"
+    assert overall(("hardly", "ordinary")) == "no_link_found"
+    assert overall(("hardly", "no_high_days")) == "no_link_found"
+    assert overall(("hardly", "ordinary"), ("strongly", "ordinary")) == "mixed"  # the sensors disagree
+    assert overall(("strongly", "higher"), ("strongly", "lower")) == "mixed"
+    # the sensors disagree on the hourly link: more traffic on the high days does not settle it
+    assert overall(("strongly", "higher"), ("hardly", "higher")) == "mixed"
+    assert overall(("hardly", "not_assessed")) == "no_link_found"  # the hourly link was judged
+    # no hourly link could be computed: the days alone can only point towards traffic, never away from it
+    assert overall(("not_assessed", "higher")) == "traffic_may_have_contributed"
+    assert overall(("not_assessed", "no_high_days")) == "insufficient_data"
+    assert overall(("not_assessed", "ordinary")) == "insufficient_data"
+    assert overall(("not_assessed", "higher"), ("not_assessed", "lower")) == "mixed"
+    assert overall(("not_assessed", "not_assessed")) == "insufficient_data"
+    assert traffic_analysis.verdict([])["overall"] == "insufficient_data"
+
+
+def test_constant_traffic_is_not_read_as_unrelated():
+    from app import traffic_analysis
+    hours = _hours(5)
+    series = [(t, 20.0 + t.hour) for t in hours]
+    out = traffic_analysis.analyse("Centre", "A", 0.2, series, [(t, 50.0) for t in hours], "PM10", "µg/m³", "1-5 October")
+    assert out["hourly"]["correlation"] is None and out["hourly"]["follows_traffic"] == "not_assessed"
+    assert any("cannot be compared with the traffic count" in f for f in out["facts"])
+    assert "cannot be compared with traffic" in traffic_analysis.compact_fact(out, "µg/m³")
+    v = traffic_analysis.verdict([out])
+    assert v["hourly_link"] == "not_assessed" and v["high_days"] in ("no_high_days", "not_higher", "not_assessed")
+    assert v["overall"] == "insufficient_data"
